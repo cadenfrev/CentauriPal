@@ -1,0 +1,70 @@
+import { useFonts } from 'expo-font';
+import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
+import { Platform } from 'react-native';
+import 'react-native-reanimated';
+
+import { useColorScheme } from '@/components/useColorScheme';
+import palette from '@/constants/Colors';
+import { SettingsProvider, useSettings } from '@/lib/settings';
+
+export { ErrorBoundary } from 'expo-router';
+
+export const unstable_settings = {
+  anchor: '(tabs)',
+};
+
+SplashScreen.preventAutoHideAsync();
+
+export default function RootLayout() {
+  const [loaded, error] = useFonts({
+    SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
+  });
+
+  useEffect(() => {
+    if (error) throw error;
+  }, [error]);
+
+  return (
+    <SettingsProvider>
+      <RootLayoutNav fontsLoaded={loaded} />
+    </SettingsProvider>
+  );
+}
+
+function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
+  const scheme = useColorScheme();
+  const { ready } = useSettings();
+  const p = palette[scheme];
+
+  useEffect(() => {
+    if (fontsLoaded && ready) SplashScreen.hideAsync();
+  }, [fontsLoaded, ready]);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    document.body.style.backgroundColor = p.background;
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', p.background);
+  }, [p.background]);
+
+  if (!fontsLoaded || !ready) return null;
+
+  const base = scheme === 'dark' ? DarkTheme : DefaultTheme;
+  const theme = {
+    ...base,
+    colors: { ...base.colors, primary: p.tint, background: p.background, card: p.card, text: p.text, border: p.border },
+  };
+
+  return (
+    <ThemeProvider value={theme}>
+      <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
+      <Stack screenOptions={{ headerShadowVisible: false, headerStyle: { backgroundColor: p.background }, headerTintColor: p.text, headerBackButtonDisplayMode: 'minimal' }}>
+        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        <Stack.Screen name="project/[id]" options={{ title: 'Project' }} />
+        <Stack.Screen name="model/[id]" options={{ title: '3D preview' }} />
+      </Stack>
+    </ThemeProvider>
+  );
+}

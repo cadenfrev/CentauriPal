@@ -1,0 +1,18 @@
+{
+  "name": "centauri-anywhere-bridge",
+  "version": "1.0.0",
+  "description": "Home bridge that connects to an Elegoo Centauri Carbon over SDCP and serves a secure API for the Centauri Anywhere app.",
+  "type": "module",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "mock-printer": "node dev/mock-printer.js",
+    "test": "node --test test/*.test.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "busboy": "^1.6.0",
+    "three": "^0.187.0",
+    "ws": "^8.18.0"
+  }
+}

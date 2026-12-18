@@ -1,0 +1,173 @@
+// Projects and their STL models, kept as a JSON file plus model files on disk
+// so every phone that connects to the bridge sees the same projects.
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { stlBounds } from './stl.js';
+
+export const PROJECT_STATUSES = ['active', 'later', 'done'];
+
+// Print settings saved with each STL.
+export const DEFAULT_SETTINGS = {
+  scalePct: 100,
+  material: 'PLA',
+  color: '#4f8cff',
+  layerHeight: 0.2,
+  infillPct: 15,
+  supports: 'none',
+  copies: 1,
+  notes: '',
+};
+const SUPPORTS = ['none', 'bed', 'everywhere'];
+
+function cleanSettings(prev, patch = {}) {
+  const out = { ...DEFAULT_SETTINGS, ...prev };
+  const n = (v, lo, hi) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : undefined);
+  if (patch.scalePct !== undefined) out.scalePct = Math.round((n(patch.scalePct, 1, 1000) ?? out.scalePct) * 10) / 10;
+  if (patch.material !== undefined) out.material = clean(patch.material, 30) || out.material;
+  if (patch.color !== undefined && /^#[0-9a-f]{6}$/i.test(patch.color)) out.color = patch.color.toLowerCase();
+  if (patch.layerHeight !== undefined) out.layerHeight = n(patch.layerHeight, 0.04, 0.6) ?? out.layerHeight;
+  if (patch.infillPct !== undefined) out.infillPct = Math.round(n(patch.infillPct, 0, 100) ?? out.infillPct);
+  if (patch.supports !== undefined && SUPPORTS.includes(patch.supports)) out.supports = patch.supports;
+  if (patch.copies !== undefined) out.copies = Math.round(n(patch.copies, 1, 99) ?? out.copies);
+  if (patch.notes !== undefined) out.notes = clean(patch.notes, 5000);
+  return out;
+}
+
+export class ProjectStore {
+  constructor(dataDir) {
+    this.dir = dataDir;
+    this.file = path.join(dataDir, 'projects.json');
+    this.modelsDir = path.join(dataDir, 'models');
+    this.projects = [];
+    if (fs.existsSync(this.file)) {
+      try { this.projects = JSON.parse(fs.readFileSync(this.file, 'utf8')).projects || []; } catch (e) {
+        fs.copyFileSync(this.file, this.file + '.broken-' + Date.now());
+      }
+    }
+  }
+
+  save() {
+    const tmp = this.file + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify({ projects: this.projects }, null, 2));
+    fs.renameSync(tmp, this.file);
+  }
+
+  // Fill in settings for models saved before settings existed.
+  withDefaults(p) {
+    for (const m of p.models) {
+      m.settings = cleanSettings(m.settings);
+      if (m.dims === undefined) { try { m.dims = stlBounds(this.modelPath(m.id)); } catch { m.dims = null; } }
+    }
+    return p;
+  }
+
+  list() {
+    this.projects.forEach((p) => this.withDefaults(p));
+    return [...this.projects].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  }
+
+  get(id) {
+    const p = this.projects.find((x) => x.id === id);
+    return p ? this.withDefaults(p) : null;
+  }
+
+  create({ name, notes = '', status = 'active' }) {
+    const now = new Date().toISOString();
+    const p = {
+      id: crypto.randomUUID(),
+      name: clean(name, 120) || 'Untitled project',
+      notes: clean(notes, 20000),
+      status: PROJECT_STATUSES.includes(status) ? status : 'active',
+      models: [],
+      prints: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.projects.push(p);
+    this.save();
+    return p;
+  }
+
+  update(id, patch) {
+    const p = this.get(id);
+    if (!p) return null;
+    if (patch.name != null) p.name = clean(patch.name, 120) || p.name;
+    if (patch.notes != null) p.notes = clean(patch.notes, 20000);
+    if (patch.status != null && PROJECT_STATUSES.includes(patch.status)) p.status = patch.status;
+    p.updatedAt = new Date().toISOString();
+    this.save();
+    return p;
+  }
+
+  remove(id) {
+    const p = this.get(id);
+    if (!p) return false;
+    for (const m of p.models) fs.rmSync(this.modelPath(m.id), { force: true });
+    this.projects = this.projects.filter((x) => x.id !== id);
+    this.save();
+    return true;
+  }
+
+  modelPath(modelId) {
+    if (!/^[a-f0-9-]{36}$/.test(modelId)) throw new Error('bad model id');
+    return path.join(this.modelsDir, modelId + '.stl');
+  }
+
+  addModel(projectId, { id, name, size, dims }) {
+    const p = this.get(projectId);
+    if (!p) return null;
+    const m = { id, name: clean(name, 200) || 'model.stl', size, dims: dims || null, settings: { ...DEFAULT_SETTINGS }, uploadedAt: new Date().toISOString() };
+    p.models.push(m);
+    p.updatedAt = m.uploadedAt;
+    this.save();
+    return m;
+  }
+
+  updateModel(projectId, modelId, patch) {
+    const p = this.get(projectId);
+    const m = p?.models.find((x) => x.id === modelId);
+    if (!m) return null;
+    if (patch.name != null) m.name = clean(patch.name, 200) || m.name;
+    if (patch.settings && typeof patch.settings === 'object') m.settings = cleanSettings(m.settings, patch.settings);
+    p.updatedAt = new Date().toISOString();
+    this.save();
+    return m;
+  }
+
+  removeModel(projectId, modelId) {
+    const p = this.get(projectId);
+    if (!p) return false;
+    const before = p.models.length;
+    p.models = p.models.filter((m) => m.id !== modelId);
+    if (p.models.length === before) return false;
+    fs.rmSync(this.modelPath(modelId), { force: true });
+    p.updatedAt = new Date().toISOString();
+    this.save();
+    return true;
+  }
+
+  findModel(modelId) {
+    for (const p of this.projects) {
+      const m = p.models.find((x) => x.id === modelId);
+      if (m) return { project: p, model: m };
+    }
+    return null;
+  }
+
+  // Remember which print jobs belonged to a project.
+  logPrint(projectId, entry) {
+    const p = this.get(projectId);
+    if (!p) return null;
+    p.prints = p.prints || [];
+    p.prints.unshift({ ...entry, at: new Date().toISOString() });
+    p.prints = p.prints.slice(0, 50);
+    p.updatedAt = new Date().toISOString();
+    this.save();
+    return p;
+  }
+}
+
+function clean(s, max) {
+  return String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').trim().slice(0, max);
+}

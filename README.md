@@ -1,0 +1,172 @@
+# Centauri Anywhere
+
+Watch and control your **Elegoo Centauri Carbon** from your iPhone or Android phone, anywhere. It also keeps your projects, with their STL files (shown in 3D), notes and prints.
+
+It has two parts:
+
+| Part | Where it runs | What it does |
+| --- | --- | --- |
+| `bridge/` | An always-on computer at home, on the same network as the printer (Raspberry Pi, old laptop, NAS, mini PC) | Talks to the printer over Elegoo's local SDCP protocol, shares the camera, stores projects and STLs, and serves a secure API |
+| `app/` | Your phones (iOS and Android), plus a web version the bridge serves | The dashboard: live progress, camera, temperatures, pause, resume, stop, light, projects, STL upload and 3D preview |
+
+```
+ Phone (anywhere) ──Tailscale / Cloudflare Tunnel──▶ Bridge (home) ──LAN──▶ Centauri Carbon
+```
+
+The printer only talks on your home network, so something at home has to relay for it. That is the bridge. Every request to it needs your access token.
+
+---
+
+## 1. Start the bridge at home
+
+You need Node.js 20 or newer (or Docker).
+
+```bash
+cd bridge
+npm install
+npm start
+```
+
+On first start it prints something like:
+
+```
+Centauri Anywhere bridge listening on http://0.0.0.0:8787
+Access token: 3kq9...        <- you'll type this into the app
+[printer] found Centauri Carbon at 192.168.1.50
+```
+
+It finds the printer by itself. If it doesn't, give it the printer's IP (shown on the printer under network settings):
+
+```bash
+PRINTER_IP=192.168.1.50 npm start
+```
+
+**With Docker:** `docker compose up -d` in `bridge/` (uses host networking so discovery works). The token is saved in `bridge/data/access-token.txt`.
+
+**Keep it running after reboots:** use Docker's `restart: unless-stopped` (already set), or a systemd service / `pm2 start src/server.js --name centauri`.
+
+Settings (environment variables, all optional):
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PRINTER_IP` | discovered | Printer address |
+| `ACCESS_TOKEN` | generated | Token the app must send |
+| `PORT` | `8787` | Bridge port |
+| `DATA_DIR` | `bridge/data` | Where projects and STLs are kept |
+| `CAMERA_URL` | from printer, else `http://PRINTER_IP:3031/video` | Override the camera stream |
+| `MAX_UPLOAD_MB` | `200` | Biggest STL you can upload |
+
+## 2. Reach the bridge from anywhere
+
+Don't open a port on your router for this. Use one of these:
+
+### Option A: Tailscale (recommended, free, about 5 minutes)
+
+1. Install Tailscale on the bridge computer and sign in: https://tailscale.com/download
+2. Install the Tailscale app on each phone and sign in with the same account.
+3. On the bridge computer, give it an HTTPS address:
+   ```bash
+   sudo tailscale serve --bg 8787
+   ```
+   It prints an address like `https://printer-pi.tail1234.ts.net`. That's your **bridge address**.
+
+When Tailscale is on, your phone reaches the bridge from any Wi-Fi or cellular network.
+
+### Option B: Cloudflare Tunnel (no app on the phone, needs a domain on Cloudflare)
+
+```bash
+cloudflared tunnel login
+cloudflared tunnel create centauri
+cloudflared tunnel route dns centauri printer.yourdomain.com
+cloudflared tunnel run --url http://localhost:8787 centauri
+```
+
+Your bridge address is `https://printer.yourdomain.com`. It's on the public internet, protected by the token, and the bridge locks out an address for 10 minutes after 10 wrong tokens. For extra safety, add Cloudflare Access in front of it.
+
+## 3. Put the app on your phones
+
+### Fastest: the web version (iOS and Android, no app store)
+
+Open your bridge address in Safari (iPhone) or Chrome (Android), enter the token, then use **Share → Add to Home Screen** (iPhone) or **⋮ → Add to Home screen** (Android). It opens full screen like an app.
+
+### Native app with Expo Go (good for trying it)
+
+```bash
+cd app
+npm install
+npx expo start --tunnel
+```
+
+Install **Expo Go** from the App Store or Play Store and scan the QR code. This needs your computer running `expo start`.
+
+### Native app installed for good
+
+Build in the cloud with Expo's build service (free tier works). You need a free Expo account.
+
+```bash
+cd app
+npx eas-cli@latest login
+npx eas-cli@latest build:configure
+
+# Android: makes an .apk you can install directly
+npx eas-cli@latest build -p android --profile preview
+
+# iPhone: needs an Apple Developer account ($99/year), then TestFlight
+npx eas-cli@latest build -p ios --profile production
+npx eas-cli@latest submit -p ios
+```
+
+Before building, change `ios.bundleIdentifier` and `android.package` in `app/app.json` if you want different IDs.
+
+In the app, open **Settings**, enter the bridge address and token, and tap **Test and save**.
+
+## What's in the app
+
+- **Printer**: live state, progress with layer count, time left and a finish time, camera (live or a data saver mode with a still every 2 s), nozzle, bed and chamber temperatures, chamber light, pause and resume, and hold-to-stop (press and hold so a stray tap can't cancel a print).
+- **Projects**: Active, Saved for later and Done. Each has STL models, notes that save themselves, and a log of prints you add from the printer's current job.
+- **Each STL**: a 3D preview you can rotate and zoom, plus print settings that are saved with it: scale (with the printed size and a check against the 256 mm build volume), material, filament color (the preview takes that color), layer height, infill, supports, copies and notes. Changes save automatically and show up on every phone.
+- **Settings**: bridge address, token (stored in the iOS Keychain or Android Keystore), appearance (System, Light or Dark), camera mode.
+
+The look follows the reference videos: a soft grey canvas, white rounded cards, one deep-blue hero card with bar chart, black pill buttons, and the small interactions (sliding pill tabs, squash toggle, hold to confirm, loading skeletons, a button that turns into an upload progress bar).
+
+## Try it without the printer
+
+```bash
+cd bridge
+npm run mock-printer          # pretend printer with a test camera
+PRINTER_IP=127.0.0.1 npm start
+```
+
+## Updating the web version
+
+The bridge serves a built copy of the app from `bridge/app-web`. After changing the app:
+
+```bash
+cd app && npm run build:web
+```
+
+## Notes and limits
+
+- Elegoo doesn't publish the SDCP protocol. This uses the community documentation (OpenCentauri and Home Assistant projects). It was tested against the included simulator, not a real printer yet, so expect small fixes on first contact. Most likely to need a tweak are the light command and some status codes. The bridge logs what it gets from the printer.
+- The printer allows only a few connections at once. The bridge opens one camera stream and shares it between all your phones.
+- If Elegoo's own app or slicer is connected at the same time, it counts toward that limit.
+- Starting new prints and sending G-code from the app aren't included yet. `GET /api/files` and `POST /api/print/start` exist in the bridge for that next step.
+- Print-finished push notifications would need a push service. That's a good follow-up.
+
+## Bridge API (all routes need `Authorization: Bearer <token>`)
+
+| Method and path | What it does |
+| --- | --- |
+| `GET /api/health` | No token needed. Checks the bridge is up |
+| `GET /api/status` | Current printer status |
+| `WS /api/live?token=` | Pushes status updates |
+| `POST /api/print/pause` · `resume` · `stop` | Job control |
+| `POST /api/light` `{ "on": true }` | Chamber light |
+| `GET /api/camera/stream` · `snapshot` | MJPEG stream or one JPEG |
+| `GET /api/files` · `POST /api/print/start` | Files on the printer, start a file |
+| `GET/POST /api/projects`, `GET/PATCH/DELETE /api/projects/:id` | Projects |
+| `POST /api/projects/:id/models` (multipart) · `DELETE …/models/:modelId` | STL files |
+| `PATCH /api/projects/:id/models/:modelId` `{ "settings": { "scalePct": 150 } }` | Save print settings for an STL |
+| `GET /api/models/:modelId` | One STL's details, size and settings |
+| `POST /api/projects/:id/prints` | Add the current job to the project's print log |
+| `GET /viewer?model=&token=` · `GET /camera?token=` | Pages the app embeds |

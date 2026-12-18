@@ -1,0 +1,14 @@
+services:
+  bridge:
+    build: .
+    restart: unless-stopped
+    # Host networking lets the bridge find the printer with UDP discovery.
+    network_mode: host
+    environment:
+      # Optional: set your printer's IP to skip discovery.
+      # PRINTER_IP: 192.168.1.50
+      # Optional: choose your own token; otherwise one is generated into ./data.
+      # ACCESS_TOKEN: change-me
+      PORT: 8787
+    volumes:
+      - ./data:/data
