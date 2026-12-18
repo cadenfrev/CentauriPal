@@ -8,11 +8,15 @@ export type PrinterState =
 export type PrinterStatus = {
   connected: boolean;
   lastSeen: number | null;
-  printer: { ip: string | null; name: string; model: string; firmware: string | null; cameraAvailable: boolean | null };
+  printer: { ip: string | null; name: string; model: string; firmware: string | null; mainboardId?: string | null; cameraAvailable: boolean | null };
   state: PrinterState;
   stateLabel: string;
+  machineState?: string | null;
+  zOffset?: number | null;
+  coords?: string | null;
   job: {
     filename: string | null;
+    taskId?: string | null;
     progress: number | null;
     layer: number | null;
     totalLayers: number | null;
@@ -78,7 +82,42 @@ export function normalizeUrl(input: string): string {
   return u;
 }
 
-export function client(conn: Connection) {
+// What a WebView/iframe shows: a page on the bridge, or inline HTML (local mode).
+export type WebSource = { uri?: string; html?: string; baseUrl?: string; afterLoad?: string };
+
+export type LiveHandle = { close: () => void; wake: () => void };
+
+export type Client = {
+  kind: 'bridge' | 'local';
+  base: string;
+  health: () => Promise<{ ok: boolean; printerConnected: boolean }>;
+  status: () => Promise<PrinterStatus>;
+  live: (onStatus: (s: PrinterStatus) => void, onLive: (live: boolean) => void) => LiveHandle;
+  pause: () => Promise<unknown>;
+  resume: () => Promise<unknown>;
+  stop: () => Promise<unknown>;
+  setLight: (on: boolean) => Promise<unknown>;
+  files: () => Promise<{ files: { name: string; usedSize?: number }[] }>;
+  startPrint: (filename: string) => Promise<unknown>;
+  projects: () => Promise<Project[]>;
+  project: (id: string) => Promise<Project>;
+  createProject: (p: { name: string; notes?: string; status?: ProjectStatus }) => Promise<Project>;
+  updateProject: (id: string, patch: Partial<Pick<Project, 'name' | 'notes' | 'status'>>) => Promise<Project>;
+  deleteProject: (id: string) => Promise<unknown>;
+  model: (modelId: string) => Promise<{ model: Model; projectId: string }>;
+  updateModel: (projectId: string, modelId: string, patch: { name?: string; settings?: Partial<ModelSettings> }) => Promise<{ model: Model; project: Project }>;
+  deleteModel: (projectId: string, modelId: string) => Promise<unknown>;
+  logPrint: (projectId: string) => Promise<Project>;
+  uploadModel: (
+    projectId: string,
+    file: { uri: string; name: string; mimeType?: string; file?: File },
+    onProgress?: (fraction: number) => void,
+  ) => Promise<{ project: Project }>;
+  cameraSource: (mode: 'live' | 'snapshot') => Promise<WebSource>;
+  viewerSource: (modelId: string, theme: 'light' | 'dark', init?: { scale?: number; color?: string }) => Promise<WebSource>;
+};
+
+export function client(conn: Connection): Client {
   const base = normalizeUrl(conn.url);
 
   async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -113,8 +152,49 @@ export function client(conn: Connection) {
   const json = (method: string, body?: unknown): RequestInit => ({ method, body: body === undefined ? undefined : JSON.stringify(body) });
   const tokenQ = `token=${encodeURIComponent(conn.token)}`;
 
+  const liveUrl = () => `${base.replace(/^http/i, 'ws')}/api/live?${tokenQ}`;
+
+  // Live status: a WebSocket that pushes updates, with polling as a fallback.
+  const live = (onStatus: (s: PrinterStatus) => void, onLive: (l: boolean) => void): LiveHandle => {
+    let ws: WebSocket | null = null;
+    let stopped = false;
+    let retry = 0;
+    let retryTimer: ReturnType<typeof setTimeout> | undefined;
+    const open = () => {
+      if (stopped) return;
+      clearTimeout(retryTimer);
+      try { ws?.close(); } catch {}
+      ws = new WebSocket(liveUrl());
+      ws.onopen = () => { retry = 0; onLive(true); };
+      ws.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data));
+          if (msg.type === 'status') onStatus(msg.data);
+        } catch {}
+      };
+      ws.onclose = () => {
+        onLive(false);
+        if (!stopped) retryTimer = setTimeout(open, Math.min(30_000, 1000 * 2 ** retry++));
+      };
+      ws.onerror = () => {};
+    };
+    open();
+    return {
+      close: () => { stopped = true; clearTimeout(retryTimer); try { ws?.close(); } catch {} },
+      wake: () => { if (!ws || ws.readyState !== 1) { retry = 0; open(); } },
+    };
+  };
+
   return {
+    kind: 'bridge',
     base,
+    live,
+    cameraSource: async (mode) => ({ uri: `${base}/camera?${tokenQ}&mode=${mode}` }),
+    viewerSource: async (modelId, theme, init) => ({
+      uri: `${base}/viewer?${tokenQ}&model=${modelId}&theme=${theme}` +
+        (init?.scale ? `&scale=${init.scale}` : '') +
+        (init?.color ? `&color=${encodeURIComponent(init.color)}` : ''),
+    }),
     health: () => call<{ ok: boolean; printerConnected: boolean }>('/api/health'),
     status: () => call<PrinterStatus>('/api/status'),
     pause: () => call('/api/print/pause', json('POST', {})),
@@ -159,79 +239,35 @@ export function client(conn: Connection) {
         xhr.send(form);
       }),
 
-    cameraPageUrl: (mode: 'live' | 'snapshot') => `${base}/camera?${tokenQ}&mode=${mode}`,
-    viewerUrl: (modelId: string, theme: 'light' | 'dark', init?: { scale?: number; color?: string }) =>
-      `${base}/viewer?${tokenQ}&model=${modelId}&theme=${theme}` +
-      (init?.scale ? `&scale=${init.scale}` : '') +
-      (init?.color ? `&color=${encodeURIComponent(init.color)}` : ''),
-    liveUrl: () => `${base.replace(/^http/i, 'ws')}/api/live?${tokenQ}`,
   };
 }
 
-export type Client = ReturnType<typeof client>;
-
-// Live printer status: a WebSocket that pushes updates, with polling as a
-// fallback and automatic reconnects when the app returns to the foreground.
+// Live printer status, pushed by the bridge or the printer itself, with
+// polling as a fallback and a reconnect when the app returns to the foreground.
 export function useLiveStatus(api: Client | null) {
   const [status, setStatus] = useState<PrinterStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [live, setLive] = useState(false);
   const apiRef = useRef(api);
   apiRef.current = api;
+  const liveRef = useRef(false);
 
   useEffect(() => {
     if (!api) return;
-    let ws: WebSocket | null = null;
-    let stopped = false;
-    let retry = 0;
-    let retryTimer: ReturnType<typeof setTimeout> | undefined;
-    let pollTimer: ReturnType<typeof setInterval> | undefined;
-
+    setStatus(null);
     const poll = async () => {
-      try {
-        setStatus(await api.status());
-        setError(null);
-      } catch (e: any) {
-        setError(e.message);
-      }
+      try { setStatus(await api.status()); setError(null); } catch (e: any) { setError(e.message); }
     };
-
-    const open = () => {
-      if (stopped) return;
-      clearTimeout(retryTimer);
-      try { ws?.close(); } catch {}
-      ws = new WebSocket(api.liveUrl());
-      ws.onopen = () => { retry = 0; setLive(true); setError(null); };
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(String(ev.data));
-          if (msg.type === 'status') setStatus(msg.data);
-        } catch {}
-      };
-      ws.onclose = () => {
-        setLive(false);
-        if (stopped) return;
-        retryTimer = setTimeout(open, Math.min(30_000, 1000 * 2 ** retry++));
-      };
-      ws.onerror = () => { /* onclose follows */ };
-    };
-
-    poll();
-    open();
-    // Polling every 10 s covers networks that block WebSockets.
-    pollTimer = setInterval(() => { if (!ws || ws.readyState !== 1) poll(); }, 10_000);
-
+    const handle = api.live(
+      (s) => { setStatus(s); setError(null); },
+      (l) => { liveRef.current = l; setLive(l); },
+    );
+    if (api.kind === 'bridge') poll();
+    const pollTimer = setInterval(() => { if (!liveRef.current && api.kind === 'bridge') poll(); }, 10_000);
     const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') { poll(); if (!ws || ws.readyState !== 1) { retry = 0; open(); } }
+      if (s === 'active') { if (api.kind === 'bridge') poll(); handle.wake(); }
     });
-
-    return () => {
-      stopped = true;
-      clearTimeout(retryTimer);
-      clearInterval(pollTimer);
-      sub.remove();
-      try { ws?.close(); } catch {}
-    };
+    return () => { clearInterval(pollTimer); sub.remove(); handle.close(); };
   }, [api]);
 
   const refresh = async () => {

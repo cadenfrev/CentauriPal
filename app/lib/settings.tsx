@@ -1,10 +1,12 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { Platform } from 'react-native';
 import { client, Client, normalizeUrl } from './api';
+import { localClient } from './local';
 import { Appearance, AppearanceContext } from './appearance';
 import { loadValue, saveValue } from './storage';
 
 export type CameraMode = 'live' | 'snapshot';
+export type ConnectionMode = 'bridge' | 'local';
 
 type Settings = {
   ready: boolean;
@@ -12,6 +14,10 @@ type Settings = {
   token: string;
   cameraMode: CameraMode;
   appearance: Appearance;
+  mode: ConnectionMode;
+  printerIp: string;
+  connectLocal: (ip: string) => Promise<void>;
+  setConnectionMode: (m: ConnectionMode) => Promise<void>;
   setAppearance: (a: Appearance) => Promise<void>;
   api: Client | null;
   save: (s: { url: string; token: string }) => Promise<void>;
@@ -36,14 +42,18 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState('');
   const [cameraMode, setMode] = useState<CameraMode>('live');
   const [appearance, setAppearanceState] = useState<Appearance>('system');
+  const [mode, setModeState] = useState<ConnectionMode>('bridge');
+  const [printerIp, setPrinterIp] = useState('');
 
   useEffect(() => {
     (async () => {
-      const [u, t, m, a] = await Promise.all([loadValue('bridgeUrl'), loadValue('bridgeToken'), loadValue('cameraMode'), loadValue('appearance')]);
+      const [u, t, m, a, md, ip] = await Promise.all([loadValue('bridgeUrl'), loadValue('bridgeToken'), loadValue('cameraMode'), loadValue('appearance'), loadValue('connectionMode'), loadValue('printerIp')]);
       setUrl(u || defaultUrl());
       setToken(t || '');
       if (m === 'snapshot' || m === 'live') setMode(m);
       if (a === 'light' || a === 'dark' || a === 'system') setAppearanceState(a);
+      if (md === 'local' && Platform.OS !== 'web') setModeState('local');
+      setPrinterIp(ip || '');
       setReady(true);
     })();
   }, []);
@@ -66,16 +76,33 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setAppearanceState(a);
   }, []);
 
-  const forget = useCallback(async () => {
-    await Promise.all([saveValue('bridgeUrl', null), saveValue('bridgeToken', null)]);
-    setUrl(defaultUrl());
-    setToken('');
+  const connectLocal = useCallback(async (ip: string) => {
+    const clean = ip.trim();
+    await Promise.all([saveValue('printerIp', clean), saveValue('connectionMode', 'local')]);
+    setPrinterIp(clean);
+    setModeState('local');
   }, []);
 
-  const api = useMemo(() => (url && token ? client({ url, token }) : null), [url, token]);
+  const setConnectionMode = useCallback(async (m: ConnectionMode) => {
+    await saveValue('connectionMode', m);
+    setModeState(m);
+  }, []);
+
+  const forget = useCallback(async () => {
+    await Promise.all([saveValue('bridgeUrl', null), saveValue('bridgeToken', null), saveValue('printerIp', null), saveValue('connectionMode', null)]);
+    setUrl(defaultUrl());
+    setToken('');
+    setPrinterIp('');
+    setModeState('bridge');
+  }, []);
+
+  const api = useMemo(() => {
+    if (mode === 'local') return printerIp ? localClient(printerIp) : null;
+    return url && token ? client({ url, token }) : null;
+  }, [mode, printerIp, url, token]);
 
   return (
-    <Ctx.Provider value={{ ready, url, token, cameraMode, appearance, setAppearance, api, save, setCameraMode, forget }}>
+    <Ctx.Provider value={{ ready, url, token, cameraMode, appearance, setAppearance, mode, printerIp, connectLocal, setConnectionMode, api, save, setCameraMode, forget }}>
       <AppearanceContext.Provider value={appearance}>{children}</AppearanceContext.Provider>
     </Ctx.Provider>
   );

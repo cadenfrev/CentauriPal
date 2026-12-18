@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
-import { StyleProp, ViewStyle } from 'react-native';
+import { ActivityIndicator, StyleProp, View, ViewStyle } from 'react-native';
 import { WebView } from 'react-native-webview';
 
-// Shows one of the bridge's pages (camera or 3D viewer) inside the app.
+import type { WebSource } from '@/lib/api';
+
+// Shows a bridge page (camera or 3D viewer), or inline HTML in local mode.
 // `message` is delivered to the page as a window "message" event whenever it changes.
-export function WebFrame({ uri, style, interactive = true, message }: {
-  uri: string; style?: StyleProp<ViewStyle>; interactive?: boolean; message?: object;
+export function WebFrame({ source, style, interactive = true, message }: {
+  source: WebSource | null; style?: StyleProp<ViewStyle>; interactive?: boolean; message?: object;
 }) {
   const ref = useRef<any>(null);
   const json = message ? JSON.stringify(message) : null;
@@ -15,13 +17,19 @@ export function WebFrame({ uri, style, interactive = true, message }: {
     ref.current?.injectJavaScript(`window.dispatchEvent(new MessageEvent('message', { data: ${json} })); true;`);
   }, [json]);
 
+  if (!source) {
+    return <View style={[style, { alignItems: 'center', justifyContent: 'center' }]}><ActivityIndicator color="#8a8f98" /></View>;
+  }
+
   return (
     <WebView
       ref={ref}
-      source={{ uri }}
+      source={source.html != null ? { html: source.html, baseUrl: source.baseUrl } : { uri: source.uri! }}
+      injectedJavaScript={source.afterLoad}
       style={[{ backgroundColor: 'transparent' }, style]}
       originWhitelist={['*']}
       javaScriptEnabled
+      mixedContentMode="always"
       scrollEnabled={false}
       bounces={false}
       overScrollMode="never"

@@ -10,6 +10,7 @@ import { useTheme } from '@/constants/Colors';
 import { Model, ModelSettings, Supports } from '@/lib/api';
 import { notify } from '@/lib/confirm';
 import { useSettings } from '@/lib/settings';
+import { useWebSource } from '@/lib/useWebSource';
 
 const PLATE = 256; // Centauri Carbon build volume, mm
 const MATERIALS = ['PLA', 'PETG', 'ABS', 'ASA', 'TPU', 'PLA-CF', 'PETG-CF', 'PA-CF'];
@@ -31,6 +32,8 @@ export default function ModelScreen() {
   const initial = useRef<{ scale: number; color: string } | null>(null);
   const pending = useRef<Partial<ModelSettings>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const [ready, setReady] = useState(false);
+  const viewer = useWebSource(api && id && ready && initial.current ? () => api.viewerSource(String(id), t.scheme, initial.current!) : null, [api, id, ready, t.scheme]);
 
   useEffect(() => {
     if (!api || !id) return;
@@ -40,6 +43,7 @@ export default function ModelScreen() {
         setModel(r.model);
         setProjectId(r.projectId);
         setSettings(r.model.settings);
+        setReady(true);
       })
       .catch((e) => setError(e.message));
   }, [api, id]);
@@ -96,9 +100,9 @@ export default function ModelScreen() {
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <Card style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
           <View style={styles.viewer}>
-            {initial.current && id ? (
+            {ready ? (
               <WebFrame
-                uri={api.viewerUrl(String(id), t.scheme, initial.current)}
+                source={viewer}
                 message={s ? { scale: s.scalePct, color: s.color } : undefined}
                 style={StyleSheet.absoluteFill}
               />

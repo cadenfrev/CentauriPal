@@ -11,6 +11,7 @@ import { PrinterStatus, useLiveStatus } from '@/lib/api';
 import { notify } from '@/lib/confirm';
 import { cleanFilename, duration, finishTime } from '@/lib/format';
 import { CameraMode, useSettings } from '@/lib/settings';
+import { useWebSource } from '@/lib/useWebSource';
 
 function greeting() {
   const h = new Date().getHours();
@@ -24,12 +25,14 @@ export default function PrinterScreen() {
   const [busy, setBusy] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [cameraKey, setCameraKey] = useState(0);
+  const online = !!status?.connected;
+  const camera = useWebSource(api && online ? () => api.cameraSource(cameraMode) : null, [api, online, cameraMode, cameraKey]);
 
   if (!api) {
     return (
       <View style={[styles.fill, { backgroundColor: t.background, paddingHorizontal: 20 }]}>
         <ScreenHeader eyebrow="Centauri Anywhere" title="Connect your printer" />
-        <Empty title="Not connected yet" body="Add your bridge address and access token to watch your Centauri Carbon from anywhere.">
+        <Empty title="Not connected yet" body="Find your printer on your home Wi-Fi, or connect to your bridge to watch it from anywhere.">
           <Pill title="Open Settings" icon="gear" onPress={() => router.push('/settings')} style={{ marginTop: 8 }} />
         </Empty>
       </View>
@@ -88,20 +91,24 @@ export default function PrinterScreen() {
         </Card>
       ) : null}
 
-      {s ? <FadeIn><HeroCard s={s} live={live} /></FadeIn> : <HeroSkeleton />}
+      {s ? <FadeIn><HeroCard s={s} live={live} local={api.kind === 'local'} /></FadeIn> : <HeroSkeleton />}
 
       <Card style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
         <View style={styles.cardHead}>
           <Text style={[styles.cardTitle, { color: t.text }]}>Camera</Text>
-          <PillTabs<CameraMode>
-            value={cameraMode}
-            onChange={setCameraMode}
-            options={[{ value: 'live', label: 'Live' }, { value: 'snapshot', label: 'Data saver' }]}
-          />
+          {api.kind === 'bridge' ? (
+            <PillTabs<CameraMode>
+              value={cameraMode}
+              onChange={setCameraMode}
+              options={[{ value: 'live', label: 'Live' }, { value: 'snapshot', label: 'Data saver' }]}
+            />
+          ) : (
+            <Text style={{ color: t.muted, fontSize: 13 }}>Home Wi-Fi</Text>
+          )}
         </View>
         <View style={[styles.camera, { backgroundColor: '#000' }]}>
           {s?.connected ? (
-            <WebFrame key={`${cameraKey}-${cameraMode}`} uri={api.cameraPageUrl(cameraMode)} style={StyleSheet.absoluteFill} />
+            <WebFrame key={`${cameraKey}-${cameraMode}`} source={camera} style={StyleSheet.absoluteFill} />
           ) : (
             <View style={[StyleSheet.absoluteFill, styles.center]}>
               <Icon name="camera" size={30} color="#5f6368" />
@@ -148,7 +155,7 @@ export default function PrinterScreen() {
   );
 }
 
-function HeroCard({ s, live }: { s: PrinterStatus; live: boolean }) {
+function HeroCard({ s, live, local }: { s: PrinterStatus; live: boolean; local: boolean }) {
   const t = useTheme();
   const state = s.connected ? s.state : 'offline';
   const job = s.job;
@@ -167,7 +174,7 @@ function HeroCard({ s, live }: { s: PrinterStatus; live: boolean }) {
           {job.layer != null && working ? (
             <View style={styles.chip}><Text style={styles.chipText}>Layer {job.layer}/{job.totalLayers ?? '?'}</Text></View>
           ) : null}
-          <View style={styles.chip}><Text style={styles.chipText}>{live ? '● Live' : 'Polling'}</Text></View>
+          <View style={styles.chip}><Text style={styles.chipText}>{live ? '● Live' : local ? 'Connecting' : 'Polling'}</Text></View>
         </View>
       </View>
 
@@ -192,7 +199,9 @@ function HeroCard({ s, live }: { s: PrinterStatus; live: boolean }) {
           </Text>
           <Text style={styles.heroSub}>
             {state === 'offline'
-              ? 'The bridge cannot reach the printer. Check that it is on and connected to Wi-Fi.'
+              ? local
+                ? "Can't reach the printer. Make sure it's on and this phone is on the same Wi-Fi."
+                : 'The bridge cannot reach the printer. Check that it is on and connected to Wi-Fi.'
               : job.filename ? `Last job: ${cleanFilename(job.filename)}` : 'Start a print from the printer or your slicer.'}
           </Text>
         </View>

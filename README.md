@@ -15,6 +15,13 @@ It has two parts:
 
 The printer only talks on your home network, so something at home has to relay for it. That is the bridge. Every request to it needs your access token.
 
+### Two ways to connect
+
+- **Home Wi-Fi only (no setup):** in the Android app, open Settings, choose **Home Wi-Fi only** and tap **Search my network**. The app finds the printer and talks to it directly. You don't need a bridge or Tailscale. It only works while your phone is on the same Wi-Fi as the printer, and projects are kept on that phone. The first time you open a 3D preview in this mode, it needs internet to load the 3D viewer.
+- **Anywhere:** set up the bridge below. It works from any network, and projects are shared between all your phones and the web version.
+
+You can switch between them in Settings at any time.
+
 ---
 
 ## 1. Start the bridge at home
@@ -125,7 +132,7 @@ In the app, open **Settings**, enter the bridge address and token, and tap **Tes
 - **Printer**: live state, progress with layer count, time left and a finish time, camera (live or a data saver mode with a still every 2 s), nozzle, bed and chamber temperatures, chamber light, pause and resume, and hold-to-stop (press and hold so a stray tap can't cancel a print).
 - **Projects**: Active, Saved for later and Done. Each has STL models, notes that save themselves, and a log of prints you add from the printer's current job.
 - **Each STL**: a 3D preview you can rotate and zoom, plus print settings that are saved with it: scale (with the printed size and a check against the 256 mm build volume), material, filament color (the preview takes that color), layer height, infill, supports, copies and notes. Changes save automatically and show up on every phone.
-- **Settings**: bridge address, token (stored in the iOS Keychain or Android Keystore), appearance (System, Light or Dark), camera mode.
+- **Settings**: Home Wi-Fi or Anywhere mode, printer search, bridge address, token (stored in the iOS Keychain or Android Keystore), appearance (System, Light or Dark), camera mode.
 
 The look follows the reference videos: a soft grey canvas, white rounded cards, one deep-blue hero card with bar chart, black pill buttons, and the small interactions (sliding pill tabs, squash toggle, hold to confirm, loading skeletons, a button that turns into an upload progress bar).
 
