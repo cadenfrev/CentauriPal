@@ -22,6 +22,27 @@ export const CMD = {
   CONTROL: 403,
 };
 
+// Start-print request for the Centauri Carbon. The firmware needs all six
+// fields: a partial request (just Filename and StartLayer) crashes its main
+// program and kills the printer until it is restarted. Filename is the bare
+// name ("part.gcode"), not the "/local/part.gcode" path the file list returns.
+export function startPrintData(filename, { storage = 'local', autoLeveling = true, timelapse = false } = {}) {
+  const name = String(filename || '').replace(/^.*\//, '');
+  if (!name) throw new Error('No file name to print');
+  return {
+    Filename: name,
+    StartLayer: 0,
+    Calibration_switch: autoLeveling ? 1 : 0,
+    PrintPlatformType: 0,
+    Tlp_Switch: timelapse ? 1 : 0,
+    slot_map: [],
+    path_prefix: storage === 'usb' ? '/usb' : '/local',
+  };
+}
+
+// States in which the printer will accept a new job.
+export const READY_STATES = ['idle', 'complete', 'stopped'];
+
 // Broadcast on every IPv4 interface and return the first printer that answers.
 export function discover({ timeoutMs = 3000 } = {}) {
   return new Promise((resolve) => {

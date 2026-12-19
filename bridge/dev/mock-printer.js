@@ -106,7 +106,21 @@ wss.on('connection', (ws) => {
     if (cmd === 129) job.status = 6;
     if (cmd === 131) job.status = 13;
     if (cmd === 130) job.status = 8;
-    if (cmd === 128) Object.assign(job, { status: 13, layer: 0, elapsed: 0 });
+    if (cmd === 128) {
+      // Like the real Centauri Carbon: a start request missing fields crashes
+      // the printer's program, and the file name must be the bare name.
+      const d = req.Data.Data || {};
+      const need = ['Filename', 'StartLayer', 'Calibration_switch', 'PrintPlatformType', 'Tlp_Switch', 'slot_map'];
+      const missing = need.filter((k) => !(k in d));
+      if (missing.length) {
+        console.log('[mock] CRASH: start print without', missing.join(', '));
+        for (const c of wss.clients) c.terminate();
+        return;
+      }
+      const files = ['benchy_PLA_0.2mm.gcode', 'phone_stand_PLA.gcode'];
+      if (!files.includes(d.Filename)) data = { Ack: 2 };
+      else Object.assign(job, { status: 13, layer: 0, elapsed: 0 });
+    }
     if (cmd === 403) job.light = req.Data.Data?.LightStatus?.SecondLight ? 1 : 0;
     if (cmd === 386) data = { Ack: 0, VideoUrl: '127.0.0.1:3031/video' };
     if (cmd === 320) data = { Ack: 0, HistoryData: HISTORY.map((h) => h.TaskId) };

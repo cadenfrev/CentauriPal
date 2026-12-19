@@ -241,7 +241,7 @@ async function printerRoute(req, res, url, id, rest) {
     return send(res, 200, { ok: true });
   }
 
-  if (a === 'files' && m === 'GET') return send(res, 200, { files: await d.files(url.searchParams.get('path') || '/local/') });
+  if (a === 'files' && m === 'GET') return send(res, 200, { files: await d.files(url.searchParams.get('path') || '/local') });
 
   if (a === 'history' && !b && m === 'GET') {
     const thumbBase = `/api/printers/${p.id}/history/thumb`;

@@ -1,8 +1,17 @@
 // Elegoo Centauri Carbon (and other SDCP v3 printers).
 import { EventEmitter } from 'node:events';
-import { SdcpPrinter, CMD } from '../sdcp.js';
+import { SdcpPrinter, CMD, startPrintData, READY_STATES } from '../sdcp.js';
 import { normalize, normalizeHistory } from '../status.js';
 import { CameraRelay, mjpegSource } from '../camera.js';
+
+const ACK_TEXT = {
+  1: 'The printer is busy',
+  2: 'The file was not found on the printer',
+  3: 'The file failed its checksum',
+  4: 'The printer could not read the file',
+  5: 'The file format is not supported',
+  6: 'The file was sliced for a different printer',
+};
 
 export class ElegooDriver extends EventEmitter {
   constructor(cfg, { log }) {
@@ -41,7 +50,7 @@ export class ElegooDriver extends EventEmitter {
   async cmd(cmd, data = {}) {
     if (!this.sdcp.connected) throw Object.assign(new Error('Printer is offline'), { status: 503 });
     const r = await this.sdcp.request(cmd, data);
-    if (r && r.Ack != null && r.Ack !== 0) throw Object.assign(new Error(`Printer refused the command (code ${r.Ack})`), { status: 409 });
+    if (r && r.Ack != null && r.Ack !== 0) throw Object.assign(new Error(ACK_TEXT[r.Ack] ? `${ACK_TEXT[r.Ack]} (code ${r.Ack})` : `Printer refused the command (code ${r.Ack})`), { status: 409 });
     return r;
   }
 
@@ -53,8 +62,18 @@ export class ElegooDriver extends EventEmitter {
     await this.sdcp.setLight(on);
     this.sdcp.request(CMD.STATUS).catch(() => {});
   }
-  async files(path = '/local/') { return (await this.cmd(CMD.LIST_FILES, { Url: path })).FileList || []; }
-  startPrint(filename) { return this.cmd(CMD.START_PRINT, { Filename: filename, StartLayer: 0 }); }
+  // "/local" is the form the printer's own web page sends.
+  async files(path = '/local') { return (await this.cmd(CMD.LIST_FILES, { Url: path.replace(/\/+$/, '') || '/local' })).FileList || []; }
+
+  async startPrint(filename) {
+    const state = this.status().state;
+    if (!READY_STATES.includes(state)) {
+      throw Object.assign(new Error('The printer is busy. Wait until the current job is finished and the bed is clear.'), { status: 409 });
+    }
+    const data = startPrintData(filename);
+    this.log.info?.(`[printer] ${this.cfg.name}: starting ${data.Filename}`);
+    return this.cmd(CMD.START_PRINT, data);
+  }
 
   async history(thumbUrl) {
     const ids = (await this.cmd(CMD.HISTORY)).HistoryData || [];

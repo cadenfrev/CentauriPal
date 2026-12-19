@@ -58,3 +58,12 @@ test('Access codes are saved but never shown', () => {
   assert.throws(() => reg.add({ brand: 'bambu', ip: '10.0.0.9' }), /serial/);
   assert.throws(() => reg.add({ brand: 'prusa', ip: '10.0.0.9' }), /brand/);
 });
+
+test('Start print sends the full payload with the bare file name', async () => {
+  const { startPrintData } = await import('../src/sdcp.js');
+  const d = startPrintData('/local/phone_stand_PLA.gcode');
+  assert.deepEqual(Object.keys(d).sort(), ['Calibration_switch', 'Filename', 'PrintPlatformType', 'StartLayer', 'Tlp_Switch', 'path_prefix', 'slot_map'].sort());
+  assert.equal(d.Filename, 'phone_stand_PLA.gcode');
+  assert.deepEqual(d.slot_map, []);
+  assert.throws(() => startPrintData(''));
+});

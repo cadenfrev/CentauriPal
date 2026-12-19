@@ -8,7 +8,7 @@ import * as Network from 'expo-network';
 import type { Client, Model, ModelSettings, PrinterClient, PrinterEntry, PrinterInfo, PrinterInput, Project, ProjectLink, ProjectStatus, WebSource } from './api';
 import { ApiError } from './api';
 import { fetchPreview } from './links';
-import { CMD, printerFor, probePrinter, scanSubnet } from './sdcp';
+import { CMD, printerFor, probePrinter, READY_STATES, scanSubnet, startPrintData } from './sdcp';
 import { normalize, normalizeHistory } from './status';
 import { localViewerHtml } from './viewerHtml';
 
@@ -303,7 +303,7 @@ function directClient(p: LocalPrinter): PrinterClient & { current: () => ReturnT
     resume: () => withPrinter(() => printer.command(CMD.RESUME)),
     stop: () => withPrinter(() => printer.command(CMD.STOP)),
     setLight: (on: boolean) => withPrinter(() => printer.request(CMD.CONTROL, { LightStatus: { SecondLight: on ? 1 : 0, RgbLight: [0, 0, 0] } })),
-    files: () => withPrinter(async () => ({ files: (await printer.command(CMD.LIST_FILES, { Url: '/local/' })).FileList || [] })),
+    files: () => withPrinter(async () => ({ files: (await printer.command(CMD.LIST_FILES, { Url: '/local' })).FileList || [] })),
     history: () => withPrinter(async () => {
       const ids: string[] = (await printer.command(CMD.HISTORY)).HistoryData || [];
       if (!ids.length) return [];
@@ -311,7 +311,10 @@ function directClient(p: LocalPrinter): PrinterClient & { current: () => ReturnT
       return (detail.HistoryDetailList || []).map(normalizeHistory)
         .sort((x: any, y: any) => (y.endedAt || y.startedAt || 0) - (x.endedAt || x.startedAt || 0));
     }),
-    startPrint: (filename: string) => withPrinter(() => printer.command(CMD.START_PRINT, { Filename: filename, StartLayer: 0 })),
+    startPrint: (filename: string) => withPrinter(async () => {
+      if (!READY_STATES.includes(current().state)) throw new ApiError('The printer is busy. Wait until the current job is finished and the bed is clear.', 409);
+      return printer.command(CMD.START_PRINT, startPrintData(filename));
+    }),
     cameraSource: async (): Promise<WebSource> => {
       const url = await withPrinter(() => printer.cameraUrl());
       return { html: cameraHtml(url), baseUrl: `http://${ip}/` };
