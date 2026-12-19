@@ -32,6 +32,10 @@ export const icons = {
   cart: { ios: 'cart.fill', android: 'shopping_cart', web: 'shopping_cart' },
   sun: { ios: 'sun.max.fill', android: 'light_mode', web: 'light_mode' },
   moon: { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' },
+  bell: { ios: 'bell.fill', android: 'notifications', web: 'notifications' },
+  layers: { ios: 'square.3.layers.3d', android: 'layers', web: 'layers' },
+  eye: { ios: 'eye.fill', android: 'visibility', web: 'visibility' },
+  warning: { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' },
 } satisfies Record<string, SymbolName>;
 
 export function Icon({ name, size = 20, color }: { name: keyof typeof icons; size?: number; color?: string }) {

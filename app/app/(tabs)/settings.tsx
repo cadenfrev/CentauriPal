@@ -118,6 +118,23 @@ export default function SettingsScreen() {
           </Card>
         ) : null}
 
+        {settings.mode === 'bridge' ? (
+          <PressScale onPress={() => router.push('/alerts')}>
+            <Card>
+              <View style={styles.rowBetween}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <Icon name="bell" size={18} color={t.text} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Alerts and print watch</Text>
+                    <Text style={{ color: t.muted, fontSize: 13 }}>Phone alerts, camera failure check, auto-pause</Text>
+                  </View>
+                </View>
+                <Icon name="chevron" size={14} color={t.muted} />
+              </View>
+            </Card>
+          </PressScale>
+        ) : null}
+
         <Card>
           <Label>Appearance</Label>
           <View style={styles.rowBetween}>
@@ -167,7 +184,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.4</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.5</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

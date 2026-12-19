@@ -4,6 +4,7 @@ import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleShe
 
 import { ChipRow, ColorSwatches, colorName, Stepper } from '@/components/controls';
 import { PillTabs, Skeleton } from '@/components/motion';
+import { SliceCard } from '@/components/SliceCard';
 import { BigNumber, Card, Empty, Label } from '@/components/ui';
 import { WebFrame } from '@/components/WebFrame';
 import { useTheme } from '@/constants/Colors';
@@ -162,6 +163,8 @@ export default function ModelScreen() {
                 <Stepper value={s.copies} min={1} max={99} onChange={(v) => update({ copies: v })} />
               </View>
             </Card>
+
+            <SliceCard modelId={String(id)} color={s.color} beforeSlice={async () => { clearTimeout(timer.current); await flush(); }} />
 
             <Card>
               <Label>Notes for this part</Label>

@@ -140,8 +140,88 @@ export type PrinterClient = {
   cameraSource: (mode: 'live' | 'snapshot') => Promise<WebSource>;
 };
 
+export type SliceSummary = { layers: number | null; heightMm: number | null; grams: number; filamentMm: number; seconds: number | null };
+export type SliceJob = {
+  id: string;
+  projectId: string;
+  modelId: string;
+  modelName: string;
+  printerId: string;
+  printerName: string;
+  brand: Brand;
+  settings: ModelSettings;
+  fileName: string;
+  state: 'queued' | 'slicing' | 'done' | 'failed';
+  progress: number;
+  message: string;
+  createdAt: string;
+  summary: SliceSummary | null;
+  error: string | null;
+  warning?: string;
+  profiles: { process: string; filament: string; exactFilament: boolean } | null;
+  print?: { state: 'uploading' | 'starting' | 'started' | 'failed'; progress: number; printerId: string; printerName: string; at: string; error: string | null };
+};
+export type SlicerInfo = { ok: boolean; reason?: string; profiles?: Brand[] };
+export type SlicePreview = { layers: { z: number; paths: number[][] }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; maxZ: number } | null };
+
+export type AlertSettings = {
+  ntfyServer: string;
+  ntfyTopic: string;
+  notifyErrors: boolean;
+  notifyDone: boolean;
+  notifyFailures: boolean;
+  aiWatch: boolean;
+  autoPause: boolean;
+  sensitivity: number;
+  intervalSec: number;
+};
+export type Detection = { c: number; box: number[] };
+export type AlertEvent = {
+  id: string;
+  kind: 'error' | 'done' | 'failure' | 'paused';
+  title: string;
+  message: string;
+  printerId: string;
+  printerName: string;
+  at: string;
+  hasSnapshot: boolean;
+  detections: Detection[] | null;
+  layer: number | null;
+  sliceId: string | null;
+};
+export type WatchLive = { risk: number; frames: number; warned: boolean; paused: boolean; detections: Detection[]; checkedAt: number | null };
+export type ModelState = { ready: boolean; downloading?: boolean; progress?: number; needsDownload?: boolean; sizeMb?: number; reason?: string };
+export type AlertsSnapshot = { settings: AlertSettings; model: ModelState; events: AlertEvent[]; live: Record<string, WatchLive> };
+export type PrinterWatch = {
+  live: WatchLive | null;
+  settings: AlertSettings;
+  model: ModelState;
+  slice: { id: string; fileName: string; summary: SliceSummary | null; settings: ModelSettings } | null;
+  events: AlertEvent[];
+};
+
+// Slicing and alerts run on the bridge only.
+export type BridgeExtras = {
+  slicer: () => Promise<SlicerInfo>;
+  sliceModel: (modelId: string, printerId: string) => Promise<SliceJob>;
+  slices: (modelId?: string) => Promise<{ slicer: SlicerInfo; slices: SliceJob[] }>;
+  slice: (id: string) => Promise<SliceJob>;
+  slicePreview: (id: string) => Promise<SlicePreview>;
+  printSlice: (id: string, opts?: { printerId?: string; useAms?: boolean }) => Promise<SliceJob>;
+  deleteSlice: (id: string) => Promise<unknown>;
+  alerts: () => Promise<AlertsSnapshot>;
+  updateAlerts: (patch: Partial<AlertSettings>) => Promise<AlertsSnapshot>;
+  testAlert: () => Promise<unknown>;
+  clearAlerts: () => Promise<AlertsSnapshot>;
+  alertSnapshotUrl: (id: string) => string;
+  printerWatch: (printerId: string) => Promise<PrinterWatch>;
+  cameraSnapshotUrl: (printerId: string) => string;
+};
+
 export type Client = {
   kind: 'bridge' | 'local';
+  // Present when connected through the bridge.
+  extras?: BridgeExtras;
   base: string;
   health: () => Promise<{ ok: boolean; printerConnected: boolean }>;
   // Brands this connection can talk to. Bambu needs the bridge.
@@ -244,9 +324,9 @@ export const LEGACY_ID = 'default';
 export function client(conn: Connection): Client {
   const base = normalizeUrl(conn.url);
 
-  async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  async function call<T>(path: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 20_000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     let res: Response;
     try {
       res = await fetch(base + path, {
@@ -347,9 +427,27 @@ export function client(conn: Connection): Client {
     }
   };
 
+  const extras: BridgeExtras = {
+    slicer: () => call<SlicerInfo>('/api/slicer'),
+    sliceModel: (modelId, printerId) => call<SliceJob>(`/api/models/${modelId}/slice`, json('POST', { printerId })),
+    slices: (modelId) => call<{ slicer: SlicerInfo; slices: SliceJob[] }>(`/api/slices${modelId ? `?modelId=${encodeURIComponent(modelId)}` : ''}`),
+    slice: (id) => call<SliceJob>(`/api/slices/${id}`),
+    slicePreview: (id) => call<SlicePreview>(`/api/slices/${id}/preview`, undefined, 60_000),
+    printSlice: (id, opts = {}) => call<SliceJob>(`/api/slices/${id}/print`, json('POST', opts)),
+    deleteSlice: (id) => call(`/api/slices/${id}`, json('DELETE')),
+    alerts: () => call<AlertsSnapshot>('/api/alerts'),
+    updateAlerts: (patch) => call<AlertsSnapshot>('/api/alerts/settings', json('PATCH', patch)),
+    testAlert: () => call('/api/alerts/test', json('POST', {})),
+    clearAlerts: () => call<AlertsSnapshot>('/api/alerts', json('DELETE')),
+    alertSnapshotUrl: (id) => `${base}/api/alerts/${id}/snapshot?${tokenQ}`,
+    printerWatch: (printerId) => call<PrinterWatch>(`/api/printers/${encodeURIComponent(printerId)}/watch`),
+    cameraSnapshotUrl: (printerId) => `${base}/api/printers/${encodeURIComponent(printerId)}/camera/snapshot?${tokenQ}&t=${Date.now()}`,
+  };
+
   return {
     kind: 'bridge',
     base,
+    extras,
     brands: ['elegoo', 'bambu'],
     livePrinters: live,
     printer,

@@ -10,6 +10,7 @@ import { WebFrame } from '@/components/WebFrame';
 import { useTheme } from '@/constants/Colors';
 import { BRAND_LABEL, HistoryItem } from '@/lib/api';
 import { printAgain } from '@/lib/history';
+import { WatchCard } from '@/components/WatchCard';
 import { notify } from '@/lib/confirm';
 import { duration } from '@/lib/format';
 import { usePrinter } from '@/lib/printers';
@@ -142,6 +143,8 @@ export default function PrinterScreen() {
           )}
         </View>
       </Card>
+
+      {conn.kind === 'bridge' && info ? <WatchCard printerId={info.id} state={s?.state} /> : null}
 
       <View style={styles.grid}>
         <Tile label="Nozzle" value={s?.temps.nozzle} suffix="°" sub={s?.temps.nozzleTarget ? `Target ${Math.round(s.temps.nozzleTarget)}°` : 'Off'} loading={!s} />

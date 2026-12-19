@@ -62,6 +62,7 @@ Settings (environment variables, all optional):
 | `DATA_DIR` | `bridge/data` | Where projects and STLs are kept |
 | `CAMERA_URL` | from printer, else `http://PRINTER_IP:3031/video` | Override the camera stream |
 | `MAX_UPLOAD_MB` | `200` | Biggest STL you can upload |
+| `ORCA_SLICER` | found automatically | Path to the OrcaSlicer program, for slicing |
 
 ## 2. Reach the bridge from anywhere
 
@@ -140,9 +141,27 @@ Add printers from the **Add** button on the home screen or from **Settings → P
 3. Add the printer in the app with those three. The access code stays in `bridge/data/printers.json` on your bridge and is never sent back to the app.
 4. Status and camera work right away. For **pause, stop and the light**, recent Bambu firmware also needs **LAN Only mode** and **Developer mode** turned on in the same Network menu. Without them the printer ignores those commands.
 
-Bambu printers don't keep a print history, so the bridge records each job it sees finish and shows those under Recent prints. Starting prints on a Bambu printer is still done from Bambu Studio or Handy.
+Bambu printers don't keep a print history, so the bridge records each job it sees finish and shows those under Recent prints. Prints you slice in the app can be sent to the A1 (LAN Only plus Developer mode needed); reprinting older jobs is still done from Bambu Studio or Handy.
 
 Home Wi-Fi mode (no bridge) supports several Elegoo printers. Bambu printers need the bridge because they only talk over an encrypted connection the phone can't open by itself.
+
+## Slicing and printing from the app
+
+Open an STL in a project, pick the printer, tap **Slice**. The bridge slices it with OrcaSlicer using the official Elegoo Centauri Carbon or Bambu Lab A1 profile plus the settings saved with that STL (scale, material, layer height, infill, supports, copies). You see a 3D layer preview, the print time and the grams. **Print now** sends the file to the printer and starts it.
+
+- **Docker:** the image includes OrcaSlicer (x86-64 computers). Nothing to install.
+- **Without Docker:** install [OrcaSlicer](https://github.com/SoftFever/OrcaSlicer/releases) on the bridge computer. The bridge finds it in the usual place on Mac, Windows and Linux, or set `ORCA_SLICER` to the program's path.
+- The Centauri Carbon gets the file over its normal upload port (the same one Elegoo's slicer uses). The A1 gets it over FTPS and needs **LAN Only** plus **Developer mode**; it prints from the external spool.
+- Bed temperature uses the textured PEI plate that ships with both printers.
+
+## Alerts and print watch
+
+Open **Settings → Alerts and print watch**.
+
+- **Phone alerts** go through the free [ntfy](https://ntfy.sh) app (iPhone and Android, no account). Tap **Make one** for a private topic name, then **Open in ntfy** to subscribe. You get a message with a camera picture when a printer reports an error and when a print finishes. Alerts come from the bridge, so they arrive even when the app is closed.
+- **Camera failure check**: while a print runs the bridge looks at a camera frame every 10 seconds with Obico's open-source failure detection model (it downloads once, about 200 MB, and runs on the bridge; nothing is uploaded). If it sees spaghetti or a loose part you get an alert, and with **Pause when it looks failed** turned on it pauses the print when it's quite sure.
+- **Print watch** (from the printer page) shows the camera with what the check sees boxed in red, next to what the slice should look like at the current layer.
+- The detector needs a computer with a 64-bit processor (a Raspberry Pi 4/5 with 64-bit OS works, a little slower).
 
 ## What's in the app
 
@@ -179,8 +198,8 @@ cd app && npm run build:web
 - Elegoo doesn't publish the SDCP protocol. This uses the community documentation (OpenCentauri and Home Assistant projects). It was tested against the included simulator, not a real printer yet, so expect small fixes on first contact. Most likely to need a tweak are the light command and some status codes. The bridge logs what it gets from the printer.
 - The printer allows only a few connections at once. The bridge opens one camera stream and shares it between all your phones.
 - If Elegoo's own app or slicer is connected at the same time, it counts toward that limit.
-- Starting new prints and sending G-code from the app aren't included yet. `GET /api/files` and `POST /api/print/start` exist in the bridge for that next step.
-- Print-finished push notifications would need a push service. That's a good follow-up.
+- Slicing, the upload and the camera check were tested against the simulators and the real OrcaSlicer and detector, not yet against the real printers.
+- The camera check catches clear failures (spaghetti, a part knocked loose). It can't see small defects, and a dark chamber hurts it, so leave the light on.
 
 ## Bridge API (all routes need `Authorization: Bearer <token>`)
 
@@ -197,6 +216,12 @@ cd app && npm run build:web
 | `POST /api/plans` · `PATCH/DELETE /api/plans/:id` | Planned prints (`status: "done"` takes the grams off the spool) |
 | `POST /api/projects/:id/links` `{ "url": "…" }` · `DELETE …/links/:linkId` | Save or remove a model page link |
 | `GET /api/status` | First printer's status (the routes below act on the first printer, for older apps) |
+| `GET /api/slicer` | Whether slicing is available |
+| `POST /api/models/:id/slice` `{ printerId }` | Slice an STL with its saved settings (returns a job to poll) |
+| `GET /api/slices?modelId=` · `GET/DELETE /api/slices/:id` · `GET …/:id/preview` · `GET …/:id/file` | Slice jobs, layer preview, the sliced file |
+| `POST /api/slices/:id/print` `{ printerId?, useAms? }` | Send the sliced file to the printer and start it |
+| `GET /api/alerts` · `PATCH /api/alerts/settings` · `POST /api/alerts/test` · `DELETE /api/alerts` | Alert settings, recent alerts, test message |
+| `GET /api/printers/:id/watch` | Camera check state and the slice being printed |
 | `WS /api/live?token=` | Pushes `printers` (all statuses) and `status` (first printer) messages |
 | `POST /api/print/pause` · `resume` · `stop` | Job control |
 | `POST /api/light` `{ "on": true }` | Chamber light |
