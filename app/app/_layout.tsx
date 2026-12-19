@@ -10,6 +10,7 @@ import 'react-native-reanimated';
 import { ThemeTransitionProvider } from '@/components/ThemeToggle';
 import { useColorScheme } from '@/components/useColorScheme';
 import palette from '@/constants/Colors';
+import { FilamentProvider } from '@/lib/filamentState';
 import { PrintersProvider } from '@/lib/printers';
 import { SettingsProvider, useSettings } from '@/lib/settings';
 
@@ -36,7 +37,9 @@ export default function RootLayout() {
   return (
     <SettingsProvider>
       <PrintersProvider>
-        <RootLayoutNav fontsLoaded={loaded} />
+        <FilamentProvider>
+          <RootLayoutNav fontsLoaded={loaded} />
+        </FilamentProvider>
       </PrintersProvider>
     </SettingsProvider>
   );
@@ -76,6 +79,9 @@ function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="printer/[id]" options={{ title: 'Printer' }} />
         <Stack.Screen name="printers/add" options={{ title: 'Add printer', presentation: 'modal' }} />
         <Stack.Screen name="history" options={{ title: 'Recent prints' }} />
+        <Stack.Screen name="spool/[id]" options={{ title: 'Spool' }} />
+        <Stack.Screen name="plan/[id]" options={{ title: 'Planned print', presentation: 'modal' }} />
+        <Stack.Screen name="log-filament" options={{ title: 'Log filament', presentation: 'modal' }} />
         <Stack.Screen name="camera" options={{ headerShown: false, presentation: 'fullScreenModal', animation: 'fade' }} />
       </Stack>
       </ThemeTransitionProvider>

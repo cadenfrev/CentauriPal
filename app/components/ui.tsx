@@ -26,6 +26,10 @@ export const icons = {
   history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
   rotate: { ios: 'rotate.right', android: 'screen_rotation', web: 'screen_rotation' },
   link: { ios: 'link', android: 'link', web: 'link' },
+  calendar: { ios: 'calendar', android: 'calendar_month', web: 'calendar_month' },
+  spool: { ios: 'circle.circle.fill', android: 'album', web: 'album' },
+  check: { ios: 'checkmark', android: 'check', web: 'check' },
+  cart: { ios: 'cart.fill', android: 'shopping_cart', web: 'shopping_cart' },
   sun: { ios: 'sun.max.fill', android: 'light_mode', web: 'light_mode' },
   moon: { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' },
 } satisfies Record<string, SymbolName>;

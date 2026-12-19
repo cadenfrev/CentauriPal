@@ -7,6 +7,7 @@ import * as Network from 'expo-network';
 
 import type { Client, Model, ModelSettings, PrinterClient, PrinterEntry, PrinterInfo, PrinterInput, Project, ProjectLink, ProjectStatus, WebSource } from './api';
 import { ApiError } from './api';
+import { FilamentBook } from './filament';
 import { fetchPreview } from './links';
 import { CMD, printerFor, probePrinter, READY_STATES, scanSubnet, startPrintData } from './sdcp';
 import { normalize, normalizeHistory } from './status';
@@ -271,6 +272,33 @@ class LocalPrinters {
 }
 const localPrinters = new LocalPrinters();
 
+// Filament and calendar for Home Wi-Fi mode, saved on this phone.
+class LocalFilament {
+  private file = new File(Paths.document, 'centauri', 'filament.json');
+  private book: FilamentBook | null = null;
+
+  private async load() {
+    if (this.book) return this.book;
+    let data = {};
+    try { if (this.file.exists) data = JSON.parse(await this.file.text()); } catch {}
+    this.book = new FilamentBook(data);
+    return this.book;
+  }
+
+  async snapshot() { return (await this.load()).snapshot(); }
+
+  async change(fn: (b: FilamentBook) => unknown) {
+    const b = await this.load();
+    try { fn(b); } catch (e: any) { throw new ApiError(e.message, e.status || 400); }
+    const dir = new Directory(Paths.document, 'centauri');
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    if (!this.file.exists) this.file.create({ intermediates: true });
+    this.file.write(JSON.stringify(b.toJSON()));
+    return b.snapshot();
+  }
+}
+const localFilament = new LocalFilament();
+
 let _store: LocalProjects | null = null;
 const lazyStore = () => (_store ??= new LocalProjects());
 const store = new Proxy({} as LocalProjects, { get: (_t, k) => (lazyStore() as any)[k].bind(lazyStore()) });
@@ -405,6 +433,16 @@ export function localClient(seedIp: string): Client {
       const s = p ? directClient(p).current() : null;
       return store.logPrint(projectId, { filename: s?.job.filename || 'Unknown file', state: s?.stateLabel || 'Unknown', progress: s?.job.progress ?? null, printerName: p?.name || null });
     },
+    filament: () => localFilament.snapshot(),
+    addSpool: (input) => localFilament.change((f) => f.addSpool(input)),
+    updateSpool: (id, input) => localFilament.change((f) => f.updateSpool(id, input)),
+    removeSpool: (id) => localFilament.change((f) => f.removeSpool(id)),
+    useSpool: (id, use) => localFilament.change((f) => f.use(id, use as any)),
+    restockSpool: (id) => localFilament.change((f) => f.restock(id)),
+    undoUse: (usageId) => localFilament.change((f) => f.undoUse(usageId)),
+    addPlan: (input) => localFilament.change((f) => f.addPlan(input)),
+    updatePlan: (id, input) => localFilament.change((f) => f.updatePlan(id, input)),
+    removePlan: (id) => localFilament.change((f) => f.removePlan(id)),
     addLink: (projectId, url) => store.addLink(projectId, url),
     removeLink: (projectId, linkId) => store.removeLink(projectId, linkId),
     uploadModel: async (projectId, file, onProgress) => {

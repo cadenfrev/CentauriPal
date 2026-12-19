@@ -86,6 +86,16 @@ export function colorName(hex: string) {
   return FILAMENT_COLORS.find((c) => c.hex.toLowerCase() === hex.toLowerCase())?.name || hex;
 }
 
+// A filament spool drawn as a colored ring around a hub.
+export function SpoolDot({ color, size = 36 }: { color: string; size?: number }) {
+  const t = useTheme();
+  return (
+    <View style={{ width: size, height: size, borderRadius: size / 2, backgroundColor: color, alignItems: 'center', justifyContent: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }}>
+      <View style={{ width: size * 0.38, height: size * 0.38, borderRadius: size, backgroundColor: t.card, borderWidth: StyleSheet.hairlineWidth, borderColor: t.border }} />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   chip: { height: 34, paddingHorizontal: 14, borderRadius: 17, alignItems: 'center', justifyContent: 'center' },
   stepper: { flexDirection: 'row', alignItems: 'center', gap: 6 },

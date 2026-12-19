@@ -170,6 +170,72 @@ export type Client = {
     onProgress?: (fraction: number) => void,
   ) => Promise<{ project: Project }>;
   viewerSource: (modelId: string, theme: 'light' | 'dark', init?: { scale?: number; color?: string }) => Promise<WebSource>;
+} & FilamentApi;
+
+export type Spool = {
+  id: string;
+  brand: string;
+  material: string;
+  colorName: string;
+  color: string;
+  totalG: number;
+  remainingG: number;
+  price: number | null;
+  reorderUrl: string;
+  lowAtG: number;
+  printerId: string | null;
+  notes: string;
+  addedAt: string;
+  emptiedAt: string | null;
+};
+export type SpoolInput = Partial<Omit<Spool, 'id' | 'addedAt' | 'emptiedAt'>>;
+export type FilamentUse = { id: string; spoolId: string; grams: number; label: string; printerId: string | null; planId: string | null; sourceId?: string | null; at: string };
+export type PlanStatus = 'planned' | 'done' | 'skipped';
+export type Plan = {
+  id: string;
+  title: string;
+  date: string; // YYYY-MM-DD
+  printerId: string | null;
+  spoolId: string | null;
+  projectId: string | null;
+  grams: number | null;
+  hours: number | null;
+  notes: string;
+  status: PlanStatus;
+  usageId: string | null;
+  createdAt: string;
+};
+export type PlanInput = Partial<Omit<Plan, 'id' | 'usageId' | 'createdAt'>>;
+export type FilamentStats = {
+  monthG: number;
+  monthCost: number;
+  allG: number;
+  onHandG: number;
+  spoolCount: number;
+  low: string[];
+  empty: string[];
+  weeks: { start: string; grams: number }[];
+  byMaterial: { material: string; grams: number }[];
+};
+export type FilamentSnapshot = {
+  spools: Spool[];
+  usage: FilamentUse[];
+  plans: Plan[];
+  stats: FilamentStats;
+  shortfalls: { planId: string; spoolId: string; shortG: number }[];
+};
+
+export type FilamentApi = {
+  filament: () => Promise<FilamentSnapshot>;
+  addSpool: (input: SpoolInput) => Promise<FilamentSnapshot>;
+  updateSpool: (id: string, input: SpoolInput) => Promise<FilamentSnapshot>;
+  removeSpool: (id: string) => Promise<FilamentSnapshot>;
+  useSpool: (id: string, use: { grams: number; label?: string; printerId?: string | null; at?: string; sourceId?: string }) => Promise<FilamentSnapshot>;
+  restockSpool: (id: string) => Promise<FilamentSnapshot>;
+  undoUse: (usageId: string) => Promise<FilamentSnapshot>;
+  addPlan: (input: PlanInput) => Promise<FilamentSnapshot>;
+  updatePlan: (id: string, input: PlanInput) => Promise<FilamentSnapshot>;
+  removePlan: (id: string) => Promise<FilamentSnapshot>;
 };
 
 // Bridges older than 1.3 only know one printer; it shows up with this id.
@@ -298,6 +364,16 @@ export function client(conn: Connection): Client {
         (init?.color ? `&color=${encodeURIComponent(init.color)}` : ''),
     }),
     health: () => call<{ ok: boolean; printerConnected: boolean }>('/api/health'),
+    filament: () => call<FilamentSnapshot>('/api/filament'),
+    addSpool: (input) => call<FilamentSnapshot>('/api/spools', json('POST', input)),
+    updateSpool: (id, input) => call<FilamentSnapshot>(`/api/spools/${id}`, json('PATCH', input)),
+    removeSpool: (id) => call<FilamentSnapshot>(`/api/spools/${id}`, json('DELETE')),
+    useSpool: (id, use) => call<FilamentSnapshot>(`/api/spools/${id}/use`, json('POST', use)),
+    restockSpool: (id) => call<FilamentSnapshot>(`/api/spools/${id}/restock`, json('POST', {})),
+    undoUse: (usageId) => call<FilamentSnapshot>(`/api/usage/${usageId}`, json('DELETE')),
+    addPlan: (input) => call<FilamentSnapshot>('/api/plans', json('POST', input)),
+    updatePlan: (id, input) => call<FilamentSnapshot>(`/api/plans/${id}`, json('PATCH', input)),
+    removePlan: (id) => call<FilamentSnapshot>(`/api/plans/${id}`, json('DELETE')),
     addLink: (projectId, url) => call<{ link: ProjectLink; project: Project }>(`/api/projects/${projectId}/links`, json('POST', { url })),
     removeLink: (projectId, linkId) => call<{ project: Project }>(`/api/projects/${projectId}/links/${linkId}`, json('DELETE')),
 

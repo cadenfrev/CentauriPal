@@ -67,3 +67,23 @@ test('Start print sends the full payload with the bare file name', async () => {
   assert.deepEqual(d.slot_map, []);
   assert.throws(() => startPrintData(''));
 });
+
+test('Spools, use, plans and restock', async () => {
+  const { FilamentBook } = await import('../src/filament.js');
+  const f = new FilamentBook();
+  const s = f.addSpool({ material: 'PETG', totalG: 1000, remainingG: 200, price: 20, lowAtG: 150 });
+  f.use(s.id, { grams: 60, label: 'Clip' });
+  assert.equal(f.spool(s.id).remainingG, 140);
+  assert.deepEqual(f.stats().low, [s.id]);
+  const p = f.addPlan({ title: 'Vase', date: '2026-12-24', spoolId: s.id, grams: 200 });
+  assert.equal(f.shortfalls()[0].shortG, 60);
+  f.updatePlan(p.id, { grams: 140, status: 'done' });
+  assert.equal(f.spool(s.id).remainingG, 0);
+  assert.ok(f.spool(s.id).emptiedAt);
+  f.updatePlan(p.id, { status: 'planned' });
+  assert.equal(f.spool(s.id).remainingG, 140);
+  const fresh = f.restock(s.id);
+  assert.equal(fresh.remainingG, 1000);
+  assert.throws(() => f.addPlan({ title: 'x', date: 'soon' }));
+  assert.throws(() => f.use(s.id, { grams: 0 }));
+});

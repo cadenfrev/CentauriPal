@@ -11,6 +11,7 @@ import { ProjectStore } from './store.js';
 import { stlBounds } from './stl.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
+import { FilamentStore } from './filament.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -23,6 +24,7 @@ const log = {
 // ---------------------------------------------------------------- printers
 const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
+const filament = new FilamentStore(config.dataDir);
 
 // First start: use PRINTER_IP, or look for an Elegoo printer on the network.
 // More printers (including Bambu Lab) are added from the app.
@@ -159,6 +161,24 @@ async function handleApi(req, res, url) {
     if (!c && m === 'PATCH') return send(res, 200, printerSummary(registry.update(b, await readJson(req))));
     if (!c && m === 'DELETE') { registry.remove(b); return send(res, 200, { ok: true }); }
     return printerRoute(req, res, url, b, parts.slice(2));
+  }
+
+  // Spools, filament use and the print calendar. Every change answers with
+  // the whole picture so the app can redraw in one go.
+  const snap = () => send(res, 200, filament.book.snapshot());
+  if (a === 'filament' && !b && m === 'GET') return snap();
+  if (a === 'spools') {
+    if (!b && m === 'POST') { const body = await readJson(req); filament.change((f) => f.addSpool(body)); return snap(); }
+    if (b && !c && m === 'PATCH') { const body = await readJson(req); filament.change((f) => f.updateSpool(b, body)); return snap(); }
+    if (b && !c && m === 'DELETE') { filament.change((f) => f.removeSpool(b)); return snap(); }
+    if (b && c === 'use' && m === 'POST') { const body = await readJson(req); filament.change((f) => f.use(b, body)); return snap(); }
+    if (b && c === 'restock' && m === 'POST') { filament.change((f) => f.restock(b)); return snap(); }
+  }
+  if (a === 'usage' && b && m === 'DELETE') { filament.change((f) => f.undoUse(b)); return snap(); }
+  if (a === 'plans') {
+    if (!b && m === 'POST') { const body = await readJson(req); filament.change((f) => f.addPlan(body)); return snap(); }
+    if (b && m === 'PATCH') { const body = await readJson(req); filament.change((f) => f.updatePlan(b, body)); return snap(); }
+    if (b && m === 'DELETE') { filament.change((f) => f.removePlan(b)); return snap(); }
   }
 
   if (a === 'links' && b === 'preview' && m === 'GET') return send(res, 200, await fetchPreview(url.searchParams.get('url')));
@@ -321,7 +341,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.3.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.4.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pages loaded inside the app (camera, 3D viewer) and three.js itself.

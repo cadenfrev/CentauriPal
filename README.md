@@ -149,6 +149,8 @@ Home Wi-Fi mode (no bridge) supports several Elegoo printers. Bambu printers nee
 - **Home**: every printer at a glance with its camera feed. A day and night switch in the corner changes the theme, with the sun turning into a moon.
 - **Printer**: live state, progress with layer count, time left and a finish time, camera (live or a data saver mode with a still every 2 s; tap it for fullscreen, and rotate to landscape), nozzle, bed and chamber temperatures, chamber light, pause and resume, and hold-to-stop (press and hold so a stray tap can't cancel a print).
 - **Recent prints**: the printer's own history with a picture of each print, when it ran, how long it took and whether it finished, failed or was stopped. Tap one to print it again if the file is still on the printer.
+- **Calendar**: plan prints for a day with a printer, a spool, the grams and print time from your slicer. Finished prints from every printer show up on their day. Mark a plan done, or log a finished print, and its filament comes off the spool. Slipped plans and plans that need more filament than a spool has are flagged.
+- **Filament**: every spool with what's left, what it's loaded on, grams and cost used this month, an 8-week usage chart and use by material. Spools that run low or empty get a Reorder button (your saved shop link, or a shopping search for the same filament) and a "New roll arrived" button that adds a fresh copy. Printers don't report how much filament a job used, so the grams come from your slicer.
 - **Projects**: Active, Saved for later and Done. Each has STL models, links to model pages (Printables, MakerWorld, Thingiverse, Thangs, Cults and others, saved with the page's title and picture), notes that save themselves, and a log of prints you add from any printer's current job.
 - **Each STL**: a 3D preview you can rotate and zoom, plus print settings that are saved with it: scale (with the printed size and a check against the 256 mm build volume), material, filament color (the preview takes that color), layer height, infill, supports, copies and notes. Changes save automatically and show up on every phone.
 - **Settings**: Home Wi-Fi or Anywhere mode, printer search, bridge address, token (stored in the iOS Keychain or Android Keystore), appearance (System, Light or Dark), camera mode.
@@ -189,6 +191,10 @@ cd app && npm run build:web
 | `GET /api/printers/discover` | Search the network for Elegoo and Bambu printers |
 | `GET/PATCH/DELETE /api/printers/:id` | One printer (an empty access code on PATCH keeps the saved one) |
 | `/api/printers/:id/status` · `print/*` · `light` · `files` · `history` · `camera/*` | The same routes as below, for one printer |
+| `GET /api/filament` | Spools, recent use, planned prints, stats and shortfalls |
+| `POST /api/spools` · `PATCH/DELETE /api/spools/:id` · `POST …/:id/use` `{ grams, label }` · `POST …/:id/restock` | Spools and filament use |
+| `DELETE /api/usage/:id` | Undo a logged use |
+| `POST /api/plans` · `PATCH/DELETE /api/plans/:id` | Planned prints (`status: "done"` takes the grams off the spool) |
 | `POST /api/projects/:id/links` `{ "url": "…" }` · `DELETE …/links/:linkId` | Save or remove a model page link |
 | `GET /api/status` | First printer's status (the routes below act on the first printer, for older apps) |
 | `WS /api/live?token=` | Pushes `printers` (all statuses) and `status` (first printer) messages |
