@@ -137,8 +137,8 @@ export default function AddPrinterScreen() {
           <Card>
             <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Bambu Lab needs the bridge</Text>
             <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>
-              Bambu printers only talk over an encrypted connection that phones can't open on their own. Run the bridge at home and switch to Anywhere in
-              Settings, then add your A1 here. Your Elegoo printers keep working the same way.
+              The web app can't open the encrypted connection Bambu printers use. Install the Android app to connect at home directly, or run the bridge
+              and switch to Anywhere in Settings. Your Elegoo printers keep working the same way.
             </Body>
             <Button title="Open Settings" kind="secondary" icon="gear" onPress={() => router.push('/settings')} />
           </Card>
@@ -199,7 +199,7 @@ export default function AddPrinterScreen() {
                   />
                   <Body style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
                     On the printer's screen, open Settings, then Network (WLAN) to see the IP address and access code. The serial number is under the
-                    device info, or in Bambu Handy. The access code is stored only on your bridge and never sent back to the app.
+                    device info, or in Bambu Handy. {api.kind === 'local' ? "In Home Wi-Fi mode the access code stays in this phone's secure storage." : 'The access code is stored only on your bridge and never sent back to the app.'}
                   </Body>
                   <View style={[styles.note, { backgroundColor: t.track }]}>
                     <Text style={{ color: t.text, fontSize: 13, fontWeight: '600' }}>For pause, stop and the light</Text>

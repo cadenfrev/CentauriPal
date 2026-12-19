@@ -113,7 +113,7 @@ export default function SettingsScreen() {
             ) : null}
             <Button title="Add printer" icon="plus" kind={printers?.length ? 'secondary' : 'primary'} onPress={() => router.push('/printers/add')} />
             {settings.mode === 'local' ? (
-              <Body style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>Home Wi-Fi mode supports Elegoo printers. Bambu Lab printers need the bridge.</Body>
+              <Body style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>Home Wi-Fi mode talks to Elegoo and Bambu Lab printers directly. Away from home, use Anywhere mode with the bridge.</Body>
             ) : null}
           </Card>
         ) : null}
@@ -184,7 +184,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.5</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.5.1</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

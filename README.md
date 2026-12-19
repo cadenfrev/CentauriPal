@@ -134,16 +134,16 @@ The home screen shows every printer you add, each with its live camera, progress
 
 Add printers from the **Add** button on the home screen or from **Settings → Printers**. **Search my network** finds Elegoo printers (UDP discovery) and Bambu printers (they announce themselves on UDP 2021), or you can type the IP address.
 
-**Bambu Lab A1, A1 mini, P1S, P1P** (needs the bridge, so Anywhere mode):
+**Bambu Lab A1, A1 mini, P1S, P1P** (Home Wi-Fi mode in the Android app, or Anywhere mode with the bridge):
 
 1. On the printer's screen, open Settings → Network (WLAN). Note the **IP address** and the **access code**.
 2. Find the **serial number** in the printer's device info or in Bambu Handy.
-3. Add the printer in the app with those three. The access code stays in `bridge/data/printers.json` on your bridge and is never sent back to the app.
+3. Add the printer in the app with those three. In Anywhere mode the access code stays in `bridge/data/printers.json` on your bridge and is never sent back to the app. In Home Wi-Fi mode it stays in the phone's secure storage.
 4. Status and camera work right away. For **pause, stop and the light**, recent Bambu firmware also needs **LAN Only mode** and **Developer mode** turned on in the same Network menu. Without them the printer ignores those commands.
 
 Bambu printers don't keep a print history, so the bridge records each job it sees finish and shows those under Recent prints. Prints you slice in the app can be sent to the A1 (LAN Only plus Developer mode needed); reprinting older jobs is still done from Bambu Studio or Handy.
 
-Home Wi-Fi mode (no bridge) supports several Elegoo printers. Bambu printers need the bridge because they only talk over an encrypted connection the phone can't open by itself.
+Home Wi-Fi mode (no bridge) talks to Elegoo and Bambu printers directly from the Android app: status, camera, pause, stop and the light. The iPhone home-screen web app can't open the encrypted connection Bambu printers use, so it reaches them through the bridge. Away from home, switch to Anywhere mode; that always goes through the bridge. Slicing, alerts and the camera check need the bridge in either case.
 
 ## Slicing and printing from the app
 

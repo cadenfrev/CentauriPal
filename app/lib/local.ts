@@ -10,6 +10,9 @@ import { ApiError } from './api';
 import { FilamentBook } from './filament';
 import { fetchPreview } from './links';
 import { CMD, printerFor, probePrinter, READY_STATES, scanSubnet, startPrintData } from './sdcp';
+import { BambuDirect } from './bambu';
+import { bambuCameraUrl, directBambuSupported, forgetBambuCamera, tlsFactory } from './bambuNative';
+import { loadValue, saveValue } from './storage';
 import { normalize, normalizeHistory } from './status';
 import { localViewerHtml } from './viewerHtml';
 
@@ -211,10 +214,53 @@ class LocalProjects {
   }
 }
 
-// Printers saved on this phone for Home Wi-Fi mode (Elegoo only: Bambu
-// printers need an encrypted MQTT connection that only the bridge can make).
-type LocalPrinter = { id: string; ip: string; name: string };
+// Printers saved on this phone for Home Wi-Fi mode. Bambu access codes are
+// kept in the phone's secure storage, not in this file.
+type LocalPrinter = { id: string; ip: string; name: string; brand?: 'elegoo' | 'bambu'; serial?: string; model?: string };
 const ELEGOO_CAPS = { history: 'printer' as const, files: true, startPrint: true, controlsNeedDevMode: false };
+const BAMBU_CAPS = { history: 'bridge' as const, files: false, startPrint: false, controlsNeedDevMode: true };
+const isBambu = (p: LocalPrinter) => p.brand === 'bambu';
+
+const codes = new Map<string, string>();
+const codeKey = (id: string) => `bambuCode_${id}`;
+async function accessCode(id: string) {
+  if (!codes.has(id)) codes.set(id, (await loadValue(codeKey(id))) || '');
+  return codes.get(id)!;
+}
+
+// One live connection per Bambu printer, shared by every screen.
+const bambus = new Map<string, BambuDirect>();
+async function bambuFor(p: LocalPrinter): Promise<BambuDirect> {
+  let b = bambus.get(p.id);
+  const code = await accessCode(p.id);
+  if (b && (b.cfg.ip !== p.ip || b.cfg.serial !== p.serial || b.cfg.accessCode !== code)) { b.stop(); bambus.delete(p.id); b = undefined; }
+  if (!b) {
+    const logFile = new File(Paths.document, 'centauri', `history-${p.id}.json`);
+    b = new BambuDirect({ id: p.id, ip: p.ip, serial: p.serial || '', accessCode: code, name: p.name, model: p.model }, tlsFactory, (items) => {
+      try { if (!logFile.exists) logFile.create({ intermediates: true }); logFile.write(JSON.stringify({ items })); } catch {}
+    });
+    try { if (logFile.exists) b.jobLog = JSON.parse(await logFile.text()).items || []; } catch {}
+    bambus.set(p.id, b);
+  }
+  b.cfg.name = p.name;
+  return b;
+}
+
+// Checks the address, serial and access code by connecting once.
+async function probeBambu(ip: string, serial: string, code: string) {
+  const b = new BambuDirect({ id: 'probe', ip, serial, accessCode: code, name: 'probe' }, tlsFactory);
+  try {
+    b.acquire();
+    for (let i = 0; i < 32 && !b.connected && !b.error; i++) await new Promise((r) => setTimeout(r, 250));
+    if (b.error) throw new ApiError(b.error, 400);
+    if (!b.connected) throw new ApiError(`No Bambu printer answered at ${ip}. Check the IP address and that the phone is on the same Wi-Fi.`, 400);
+    // The broker accepts any serial; a report only comes back for the right one.
+    for (let i = 0; i < 16 && !b.lastSeen; i++) await new Promise((r) => setTimeout(r, 250));
+    if (!b.lastSeen) throw new ApiError('Connected, but the printer did not answer for that serial number. Check the serial.', 400);
+  } finally {
+    b.stop();
+  }
+}
 
 class LocalPrinters {
   private file = new File(Paths.document, 'centauri', 'printers.json');
@@ -245,12 +291,14 @@ class LocalPrinters {
 
   async add(input: PrinterInput) {
     const list = await this.list();
-    if (input.brand && input.brand !== 'elegoo') throw new ApiError('Bambu Lab printers need the bridge. Switch to Anywhere mode in Settings to add one.', 400);
     const ip = clean(input.ip, 64);
     if (!ip) throw new ApiError("The printer's IP address is required", 400);
     const existing = list.find((x) => x.ip === ip);
     if (existing) return existing;
-    const p = { id: uuid().slice(0, 8), ip, name: clean(input.name, 60) || 'Centauri Carbon' };
+    const p: LocalPrinter = input.brand === 'bambu'
+      ? { id: uuid().slice(0, 8), ip, brand: 'bambu', serial: clean(input.serial, 40).toUpperCase(), model: clean(input.model, 40) || 'A1', name: clean(input.name, 60) || `Bambu Lab ${clean(input.model, 40) || 'A1'}` }
+      : { id: uuid().slice(0, 8), ip, name: clean(input.name, 60) || 'Centauri Carbon' };
+    if (input.brand === 'bambu' && input.accessCode) { codes.set(p.id, input.accessCode.trim()); await saveValue(codeKey(p.id), input.accessCode.trim()); }
     list.push(p);
     this.save();
     return p;
@@ -261,13 +309,23 @@ class LocalPrinters {
     const p = this.find(id);
     if (input.name) p.name = clean(input.name, 60) || p.name;
     if (input.ip) p.ip = clean(input.ip, 64) || p.ip;
+    if (isBambu(p)) {
+      if (input.serial) p.serial = clean(input.serial, 40).toUpperCase();
+      if (input.model) p.model = clean(input.model, 40);
+      if (input.accessCode) { codes.set(p.id, input.accessCode.trim()); await saveValue(codeKey(p.id), input.accessCode.trim()); }
+    }
     this.save();
     return p;
   }
 
   async remove(id: string) {
+    const gone = (await this.list()).find((x) => x.id === id);
     this.cache = (await this.list()).filter((x) => x.id !== id);
     this.save();
+    if (gone && isBambu(gone)) {
+      bambus.get(id)?.stop(); bambus.delete(id); forgetBambuCamera(id);
+      codes.delete(id); await saveValue(codeKey(id), null);
+    }
   }
 }
 const localPrinters = new LocalPrinters();
@@ -304,7 +362,32 @@ const lazyStore = () => (_store ??= new LocalProjects());
 const store = new Proxy({} as LocalProjects, { get: (_t, k) => (lazyStore() as any)[k].bind(lazyStore()) });
 
 function info(p: LocalPrinter): PrinterInfo {
+  if (isBambu(p)) return { id: p.id, brand: 'bambu', name: p.name, model: p.model || 'A1', ip: p.ip, serial: p.serial ? `…${p.serial.slice(-4)}` : null, hasAccessCode: !!codes.get(p.id), capabilities: BAMBU_CAPS };
   return { id: p.id, brand: 'elegoo', name: p.name, model: 'Centauri Carbon', ip: p.ip, serial: null, hasAccessCode: false, capabilities: ELEGOO_CAPS };
+}
+
+function offlineBambu(p: LocalPrinter) {
+  return new BambuDirect({ id: p.id, ip: p.ip, serial: p.serial || '', accessCode: '', name: p.name, model: p.model }, tlsFactory).status();
+}
+
+async function bambuClient(p: LocalPrinter): Promise<PrinterClient> {
+  const b = await bambuFor(p);
+  const hold = async <T,>(fn: () => Promise<T>) => { b.acquire(); try { return await fn(); } finally { b.release(); } };
+  return {
+    id: p.id,
+    status: async () => b.status(),
+    pause: () => hold(() => b.printCmd('pause')),
+    resume: () => hold(() => b.printCmd('resume')),
+    stop: () => hold(() => b.printCmd('stop')),
+    setLight: (on) => hold(() => b.setLight(on)),
+    files: async () => ({ files: [] }),
+    startPrint: async () => { throw new ApiError('Reprinting old jobs on Bambu printers is done from Bambu Studio or Handy.', 501); },
+    history: async () => b.jobLog.slice(0, 30),
+    cameraSource: async () => {
+      const url = await bambuCameraUrl(p.id, p.ip, () => b.cfg.accessCode);
+      return { html: cameraHtml(url), baseUrl: 'http://127.0.0.1/' };
+    },
+  };
 }
 
 function directClient(p: LocalPrinter): PrinterClient & { current: () => ReturnType<typeof normalize> } {
@@ -351,20 +434,29 @@ function directClient(p: LocalPrinter): PrinterClient & { current: () => ReturnT
 }
 
 export function localClient(seedIp: string): Client {
-  const entry = (p: LocalPrinter): PrinterEntry => ({ ...info(p), status: directClient(p).current() });
+  const entry = (p: LocalPrinter): PrinterEntry => ({ ...info(p), status: isBambu(p) ? (bambus.get(p.id)?.status() ?? offlineBambu(p)) : directClient(p).current() });
+  const anyOnline = (list: LocalPrinter[]) => list.some((p) => (isBambu(p) ? !!bambus.get(p.id)?.connected : printerFor(p.ip).connected));
 
   return {
     kind: 'local',
     base: 'local',
-    brands: ['elegoo'],
+    brands: directBambuSupported ? ['elegoo', 'bambu'] : ['elegoo'],
     health: async () => {
       const list = await localPrinters.list(seedIp);
-      return { ok: true, printerConnected: list.some((p) => printerFor(p.ip).connected) };
+      return { ok: true, printerConnected: anyOnline(list) };
     },
-    printers: async () => (await localPrinters.list(seedIp)).map(entry),
+    printers: async () => {
+      const list = await localPrinters.list(seedIp);
+      await Promise.all(list.filter(isBambu).map((p) => accessCode(p.id)));
+      return list.map(entry);
+    },
     printer: (id) => {
       // The list may not be loaded yet when a screen opens; load it first.
-      const get = async () => { await localPrinters.list(seedIp); return directClient(localPrinters.find(id)); };
+      const get = async (): Promise<PrinterClient> => {
+        await localPrinters.list(seedIp);
+        const p = localPrinters.find(id);
+        return isBambu(p) ? bambuClient(p) : directClient(p);
+      };
       return {
         id,
         status: async () => (await get()).status(),
@@ -382,9 +474,20 @@ export function localClient(seedIp: string): Client {
       let closed = false;
       const offs: (() => void)[] = [];
       const held: string[] = [];
+      const heldBambu: BambuDirect[] = [];
       localPrinters.list(seedIp).then((list) => {
         if (closed) return;
         for (const p of list) {
+          if (isBambu(p)) {
+            bambuFor(p).then((b) => {
+              if (closed) return;
+              b.acquire();
+              heldBambu.push(b);
+              onStatus(p.id, b.status());
+              offs.push(b.onChange(() => { onStatus(p.id, b.status()); onLive(anyOnline(list)); }));
+            });
+            continue;
+          }
           const printer = printerFor(p.ip);
           const c = directClient(p);
           printer.acquire();
@@ -392,17 +495,24 @@ export function localClient(seedIp: string): Client {
           onStatus(p.id, c.current());
           offs.push(printer.onChange(() => {
             onStatus(p.id, c.current());
-            onLive(list.some((x) => printerFor(x.ip).connected));
+            onLive(anyOnline(list));
           }));
         }
-        onLive(list.some((x) => printerFor(x.ip).connected));
+        onLive(anyOnline(list));
       });
       return {
-        close: () => { closed = true; offs.forEach((f) => f()); held.forEach((ip) => printerFor(ip).release()); },
-        wake: () => held.forEach((ip) => printerFor(ip).reconnectNow()),
+        close: () => { closed = true; offs.forEach((f) => f()); held.forEach((ip) => printerFor(ip).release()); heldBambu.forEach((b) => b.release()); },
+        wake: () => { held.forEach((ip) => printerFor(ip).reconnectNow()); heldBambu.forEach((b) => b.reconnectNow()); },
       };
     },
     addPrinter: async (input) => {
+      if (input.brand === 'bambu') {
+        if (!directBambuSupported) throw new ApiError('Bambu printers need the bridge in the web app. Use Anywhere mode.', 400);
+        const ip = clean(input.ip, 64), serial = clean(input.serial, 40).toUpperCase(), code = (input.accessCode || '').trim();
+        if (!ip || serial.length < 6 || code.length < 4) throw new ApiError('Bambu printers need the IP address, serial number and access code.', 400);
+        await probeBambu(ip, serial, code);
+        return entry(await localPrinters.add(input));
+      }
       const hit = input.ip ? await probePrinter(clean(input.ip, 64)) : null;
       if (!hit) throw new ApiError(`No printer answered at ${input.ip}. Check the address on the printer's network screen.`, 400);
       return entry(await localPrinters.add({ ...input, name: input.name || hit.name }));
@@ -430,7 +540,7 @@ export function localClient(seedIp: string): Client {
     logPrint: async (projectId, printerId) => {
       const list = await localPrinters.list(seedIp);
       const p = list.find((x) => x.id === printerId) || list[0];
-      const s = p ? directClient(p).current() : null;
+      const s = p ? (isBambu(p) ? (bambus.get(p.id)?.status() ?? null) : directClient(p).current()) : null;
       return store.logPrint(projectId, { filename: s?.job.filename || 'Unknown file', state: s?.stateLabel || 'Unknown', progress: s?.job.progress ?? null, printerName: p?.name || null });
     },
     filament: () => localFilament.snapshot(),
