@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
-import { AppState, Platform } from 'react-native';
+import { Platform } from 'react-native';
 
 export type PrinterState =
   | 'offline' | 'idle' | 'preparing' | 'printing' | 'pausing' | 'paused'
@@ -56,13 +55,23 @@ export type Model = {
   settings: ModelSettings;
   uploadedAt: string;
 };
-export type PrintLog = { filename: string; state: string; progress: number | null; at: string };
+export type PrintLog = { filename: string; state: string; progress: number | null; at: string; printerName?: string | null };
+export type ProjectLink = {
+  id: string;
+  url: string;
+  title: string;
+  site: string;
+  image: string | null;
+  description: string | null;
+  addedAt: string;
+};
 export type Project = {
   id: string;
   name: string;
   notes: string;
   status: ProjectStatus;
   models: Model[];
+  links?: ProjectLink[];
   prints: PrintLog[];
   createdAt: string;
   updatedAt: string;
@@ -100,12 +109,27 @@ export type WebSource = { uri?: string; html?: string; baseUrl?: string; afterLo
 
 export type LiveHandle = { close: () => void; wake: () => void };
 
-export type Client = {
-  kind: 'bridge' | 'local';
-  base: string;
-  health: () => Promise<{ ok: boolean; printerConnected: boolean }>;
+export type Brand = 'elegoo' | 'bambu';
+export const BRAND_LABEL: Record<Brand, string> = { elegoo: 'Elegoo', bambu: 'Bambu Lab' };
+export type PrinterCaps = { history: 'printer' | 'bridge'; files: boolean; startPrint: boolean; controlsNeedDevMode: boolean };
+export type PrinterInfo = {
+  id: string;
+  brand: Brand;
+  name: string;
+  model: string;
+  ip: string;
+  serial: string | null;
+  hasAccessCode: boolean;
+  capabilities: PrinterCaps;
+};
+export type PrinterEntry = PrinterInfo & { status: PrinterStatus | null };
+export type PrinterInput = { brand?: Brand; name?: string; ip?: string; model?: string; serial?: string; accessCode?: string };
+export type FoundPrinter = { brand: Brand; ip: string; name: string; model: string; serial: string; added?: boolean };
+
+// Everything you can do with one printer.
+export type PrinterClient = {
+  id: string;
   status: () => Promise<PrinterStatus>;
-  live: (onStatus: (s: PrinterStatus) => void, onLive: (live: boolean) => void) => LiveHandle;
   pause: () => Promise<unknown>;
   resume: () => Promise<unknown>;
   stop: () => Promise<unknown>;
@@ -113,6 +137,22 @@ export type Client = {
   files: () => Promise<{ files: { name: string; usedSize?: number }[] }>;
   startPrint: (filename: string) => Promise<unknown>;
   history: () => Promise<HistoryItem[]>;
+  cameraSource: (mode: 'live' | 'snapshot') => Promise<WebSource>;
+};
+
+export type Client = {
+  kind: 'bridge' | 'local';
+  base: string;
+  health: () => Promise<{ ok: boolean; printerConnected: boolean }>;
+  // Brands this connection can talk to. Bambu needs the bridge.
+  brands: Brand[];
+  printers: () => Promise<PrinterEntry[]>;
+  livePrinters: (onStatus: (id: string, s: PrinterStatus) => void, onLive: (live: boolean) => void) => LiveHandle;
+  printer: (id: string) => PrinterClient;
+  addPrinter: (input: PrinterInput) => Promise<PrinterEntry>;
+  updatePrinter: (id: string, input: PrinterInput) => Promise<PrinterEntry>;
+  removePrinter: (id: string) => Promise<unknown>;
+  discoverPrinters: (onProgress?: (fraction: number) => void) => Promise<FoundPrinter[]>;
   projects: () => Promise<Project[]>;
   project: (id: string) => Promise<Project>;
   createProject: (p: { name: string; notes?: string; status?: ProjectStatus }) => Promise<Project>;
@@ -121,15 +161,19 @@ export type Client = {
   model: (modelId: string) => Promise<{ model: Model; projectId: string }>;
   updateModel: (projectId: string, modelId: string, patch: { name?: string; settings?: Partial<ModelSettings> }) => Promise<{ model: Model; project: Project }>;
   deleteModel: (projectId: string, modelId: string) => Promise<unknown>;
-  logPrint: (projectId: string) => Promise<Project>;
+  logPrint: (projectId: string, printerId?: string) => Promise<Project>;
+  addLink: (projectId: string, url: string) => Promise<{ link: ProjectLink; project: Project }>;
+  removeLink: (projectId: string, linkId: string) => Promise<{ project: Project }>;
   uploadModel: (
     projectId: string,
     file: { uri: string; name: string; mimeType?: string; file?: File },
     onProgress?: (fraction: number) => void,
   ) => Promise<{ project: Project }>;
-  cameraSource: (mode: 'live' | 'snapshot') => Promise<WebSource>;
   viewerSource: (modelId: string, theme: 'light' | 'dark', init?: { scale?: number; color?: string }) => Promise<WebSource>;
 };
+
+// Bridges older than 1.3 only know one printer; it shows up with this id.
+export const LEGACY_ID = 'default';
 
 export function client(conn: Connection): Client {
   const base = normalizeUrl(conn.url);
@@ -169,7 +213,8 @@ export function client(conn: Connection): Client {
   const liveUrl = () => `${base.replace(/^http/i, 'ws')}/api/live?${tokenQ}`;
 
   // Live status: a WebSocket that pushes updates, with polling as a fallback.
-  const live = (onStatus: (s: PrinterStatus) => void, onLive: (l: boolean) => void): LiveHandle => {
+  const live = (onStatus: (id: string, s: PrinterStatus) => void, onLive: (l: boolean) => void): LiveHandle => {
+    let multi = false;
     let ws: WebSocket | null = null;
     let stopped = false;
     let retry = 0;
@@ -183,7 +228,10 @@ export function client(conn: Connection): Client {
       ws.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data));
-          if (msg.type === 'status') onStatus(msg.data);
+          if (msg.type === 'printers' && Array.isArray(msg.data)) {
+            multi = true;
+            for (const st of msg.data) if (st?.id) onStatus(st.id, st);
+          } else if (msg.type === 'status' && !multi && msg.data) onStatus(LEGACY_ID, msg.data);
         } catch {}
       };
       ws.onclose = () => {
@@ -199,28 +247,59 @@ export function client(conn: Connection): Client {
     };
   };
 
+  // Per-printer routes; an old bridge has the single-printer routes only.
+  const printer = (id: string): PrinterClient => {
+    const pre = id === LEGACY_ID ? '/api' : `/api/printers/${encodeURIComponent(id)}`;
+    return {
+      id,
+      status: () => call<PrinterStatus>(`${pre}/status`),
+      pause: () => call(`${pre}/print/pause`, json('POST', {})),
+      resume: () => call(`${pre}/print/resume`, json('POST', {})),
+      stop: () => call(`${pre}/print/stop`, json('POST', {})),
+      setLight: (on: boolean) => call(`${pre}/light`, json('POST', { on })),
+      files: () => call<{ files: { name: string; usedSize?: number }[] }>(`${pre}/files`),
+      startPrint: (filename: string) => call(`${pre}/print/start`, json('POST', { filename })),
+      history: async () => {
+        const r = await call<{ items: HistoryItem[] }>(`${pre}/history`);
+        return r.items.map((h) => ({ ...h, thumbnail: h.thumbnail ? `${base}${h.thumbnail}&${tokenQ}` : null }));
+      },
+      cameraSource: async (mode) => ({ uri: `${base}/camera?${tokenQ}&mode=${mode}${id === LEGACY_ID ? '' : `&printer=${encodeURIComponent(id)}`}` }),
+    };
+  };
+
+  const printers = async (): Promise<PrinterEntry[]> => {
+    try {
+      return (await call<{ printers: PrinterEntry[] }>('/api/printers')).printers;
+    } catch (e) {
+      if (!(e instanceof ApiError) || e.status !== 404) throw e;
+      const status = await call<PrinterStatus>('/api/status');
+      return [{
+        id: LEGACY_ID, brand: 'elegoo', name: status.printer.name, model: status.printer.model, ip: status.printer.ip || '',
+        serial: null, hasAccessCode: false, status,
+        capabilities: { history: 'printer', files: true, startPrint: true, controlsNeedDevMode: false },
+      }];
+    }
+  };
+
   return {
     kind: 'bridge',
     base,
-    live,
-    cameraSource: async (mode) => ({ uri: `${base}/camera?${tokenQ}&mode=${mode}` }),
+    brands: ['elegoo', 'bambu'],
+    livePrinters: live,
+    printer,
+    printers,
+    addPrinter: (input) => call<PrinterEntry>('/api/printers', json('POST', input)),
+    updatePrinter: (id, input) => call<PrinterEntry>(`/api/printers/${encodeURIComponent(id)}`, json('PATCH', input)),
+    removePrinter: (id) => call(`/api/printers/${encodeURIComponent(id)}`, json('DELETE')),
+    discoverPrinters: async () => (await call<{ found: FoundPrinter[] }>('/api/printers/discover')).found,
     viewerSource: async (modelId, theme, init) => ({
       uri: `${base}/viewer?${tokenQ}&model=${modelId}&theme=${theme}` +
         (init?.scale ? `&scale=${init.scale}` : '') +
         (init?.color ? `&color=${encodeURIComponent(init.color)}` : ''),
     }),
     health: () => call<{ ok: boolean; printerConnected: boolean }>('/api/health'),
-    status: () => call<PrinterStatus>('/api/status'),
-    pause: () => call('/api/print/pause', json('POST', {})),
-    resume: () => call('/api/print/resume', json('POST', {})),
-    stop: () => call('/api/print/stop', json('POST', {})),
-    setLight: (on: boolean) => call('/api/light', json('POST', { on })),
-    history: async () => {
-      const r = await call<{ items: HistoryItem[] }>('/api/history');
-      return r.items.map((h) => ({ ...h, thumbnail: h.thumbnail ? `${base}${h.thumbnail}&${tokenQ}` : null }));
-    },
-    files: () => call<{ files: { name: string; usedSize?: number }[] }>('/api/files'),
-    startPrint: (filename: string) => call('/api/print/start', json('POST', { filename })),
+    addLink: (projectId, url) => call<{ link: ProjectLink; project: Project }>(`/api/projects/${projectId}/links`, json('POST', { url })),
+    removeLink: (projectId, linkId) => call<{ project: Project }>(`/api/projects/${projectId}/links/${linkId}`, json('DELETE')),
 
     projects: () => call<{ projects: Project[] }>('/api/projects').then((r) => r.projects),
     project: (id: string) => call<Project>(`/api/projects/${id}`),
@@ -231,7 +310,7 @@ export function client(conn: Connection): Client {
     updateModel: (projectId: string, modelId: string, patch: { name?: string; settings?: Partial<ModelSettings> }) =>
       call<{ model: Model; project: Project }>(`/api/projects/${projectId}/models/${modelId}`, json('PATCH', patch)),
     deleteModel: (projectId: string, modelId: string) => call(`/api/projects/${projectId}/models/${modelId}`, json('DELETE')),
-    logPrint: (projectId: string) => call<Project>(`/api/projects/${projectId}/prints`, json('POST', {})),
+    logPrint: (projectId: string, printerId?: string) => call<Project>(`/api/projects/${projectId}/prints`, json('POST', { printerId })),
     // Uses XMLHttpRequest so the app can show upload progress.
     uploadModel: (
       projectId: string,
@@ -258,40 +337,4 @@ export function client(conn: Connection): Client {
       }),
 
   };
-}
-
-// Live printer status, pushed by the bridge or the printer itself, with
-// polling as a fallback and a reconnect when the app returns to the foreground.
-export function useLiveStatus(api: Client | null) {
-  const [status, setStatus] = useState<PrinterStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [live, setLive] = useState(false);
-  const apiRef = useRef(api);
-  apiRef.current = api;
-  const liveRef = useRef(false);
-
-  useEffect(() => {
-    if (!api) return;
-    setStatus(null);
-    const poll = async () => {
-      try { setStatus(await api.status()); setError(null); } catch (e: any) { setError(e.message); }
-    };
-    const handle = api.live(
-      (s) => { setStatus(s); setError(null); },
-      (l) => { liveRef.current = l; setLive(l); },
-    );
-    if (api.kind === 'bridge') poll();
-    const pollTimer = setInterval(() => { if (!liveRef.current && api.kind === 'bridge') poll(); }, 10_000);
-    const sub = AppState.addEventListener('change', (s) => {
-      if (s === 'active') { if (api.kind === 'bridge') poll(); handle.wake(); }
-    });
-    return () => { clearInterval(pollTimer); sub.remove(); handle.close(); };
-  }, [api]);
-
-  const refresh = async () => {
-    if (!apiRef.current) return;
-    try { setStatus(await apiRef.current.status()); setError(null); } catch (e: any) { setError(e.message); }
-  };
-
-  return { status, error, live, refresh };
 }

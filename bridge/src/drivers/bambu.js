@@ -1,0 +1,257 @@
+// Bambu Lab A1 / A1 mini / P1 series over the printer's LAN interface.
+//
+// Status comes from MQTT over TLS on port 8883 (user "bblp", password = the
+// LAN access code shown on the printer). Reports are partial, so we merge
+// each one into the last known state. The camera on A1/P1 printers is a TLS
+// socket on port 6000 that sends one JPEG per frame after an 80-byte login.
+//
+// Reading status works in normal LAN mode. Pause/resume/stop/light need
+// "LAN Only" + "Developer Mode" on newer firmware; otherwise the printer
+// ignores them and we report that clearly.
+import { EventEmitter } from 'node:events';
+import tls from 'node:tls';
+import fs from 'node:fs';
+import path from 'node:path';
+import mqtt from 'mqtt';
+import { CameraRelay } from '../camera.js';
+
+const STATES = {
+  IDLE: { key: 'idle', label: 'Idle' },
+  PREPARE: { key: 'preparing', label: 'Preparing' },
+  SLICING: { key: 'preparing', label: 'Slicing' },
+  RUNNING: { key: 'printing', label: 'Printing' },
+  PAUSE: { key: 'paused', label: 'Paused' },
+  FINISH: { key: 'complete', label: 'Complete' },
+  FAILED: { key: 'error', label: 'Failed' },
+};
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) ? v : v != null && v !== '' && !isNaN(Number(v)) ? Number(v) : null);
+
+// Deep-merge a partial report into the stored state (arrays are replaced).
+function merge(into, from) {
+  for (const [k, v] of Object.entries(from || {})) {
+    if (v && typeof v === 'object' && !Array.isArray(v)) into[k] = merge(into[k] && typeof into[k] === 'object' ? into[k] : {}, v);
+    else into[k] = v;
+  }
+  return into;
+}
+
+// Fan speed on Bambu is reported as 0-15; turn it into a percentage.
+const fanPct = (v) => { const n = num(v); return n == null ? null : Math.round((n / 15) * 100); };
+const SPEED = { 1: 50, 2: 100, 3: 124, 4: 166 };
+
+export function normalizeBambu({ report, connected, ip, name, model, lastSeen, serial }) {
+  const p = report || {};
+  const st = STATES[p.gcode_state] || (p.gcode_state ? { key: 'busy', label: String(p.gcode_state) } : null);
+  let progress = num(p.mc_percent);
+  const remainingSec = num(p.mc_remaining_time) != null ? num(p.mc_remaining_time) * 60 : null;
+  if (st?.key === 'complete') progress = 100;
+  const light = Array.isArray(p.lights_report) ? p.lights_report.find((l) => l.node === 'chamber_light') : null;
+  const filename = p.subtask_name || (p.gcode_file ? String(p.gcode_file).replace(/^.*\//, '') : null);
+  const startedAt = num(p.gcode_start_time);
+  let elapsedSec = startedAt && st && ['printing', 'paused'].includes(st.key) ? Math.max(0, Math.round(Date.now() / 1000 - startedAt)) : null;
+  if (elapsedSec != null && elapsedSec > 30 * 24 * 3600) elapsedSec = null;
+  return {
+    connected: !!connected,
+    lastSeen: lastSeen || null,
+    printer: { ip, name, model, firmware: null, mainboardId: serial ? `…${serial.slice(-4)}` : null, cameraAvailable: true },
+    state: st?.key || (connected ? 'idle' : 'offline'),
+    stateLabel: st?.label || (connected ? 'Idle' : 'Offline'),
+    machineState: p.gcode_state ? String(p.gcode_state).toLowerCase() : null,
+    job: {
+      filename: st?.key === 'idle' ? null : filename,
+      taskId: p.task_id || p.subtask_id || null,
+      progress: progress != null ? Math.max(0, Math.min(100, progress)) : null,
+      layer: num(p.layer_num),
+      totalLayers: num(p.total_layer_num),
+      elapsedSec,
+      totalSec: elapsedSec != null && remainingSec != null ? elapsedSec + remainingSec : null,
+      remainingSec,
+      errorCode: num(p.print_error) || 0,
+    },
+    temps: {
+      nozzle: num(p.nozzle_temper),
+      nozzleTarget: num(p.nozzle_target_temper),
+      bed: num(p.bed_temper),
+      bedTarget: num(p.bed_target_temper),
+      // The A1 has no chamber sensor and reports 0 or nothing.
+      chamber: num(p.chamber_temper) || null,
+      chamberTarget: null,
+    },
+    fans: { model: fanPct(p.cooling_fan_speed), auxiliary: fanPct(p.big_fan1_speed), box: fanPct(p.big_fan2_speed) },
+    lightOn: light ? light.mode === 'on' : null,
+    printSpeedPct: SPEED[num(p.spd_lvl)] ?? null,
+    zOffset: null,
+    coords: null,
+  };
+}
+
+// Frame source for the A1/P1 camera socket (TLS, port 6000).
+export function bambuCameraSource({ ip, accessCode, port = 6000, log = console }) {
+  return ({ onFrame, onEnd }) => new Promise((resolve) => {
+    const auth = Buffer.alloc(80);
+    auth.writeUInt32LE(0x40, 0);
+    auth.writeUInt32LE(0x3000, 4);
+    auth.write('bblp', 16, 'ascii');
+    auth.write(accessCode, 48, 'ascii');
+    let buf = Buffer.alloc(0);
+    let ended = false;
+    const end = () => { if (!ended) { ended = true; onEnd(); } };
+    const sock = tls.connect({ host: ip, port, rejectUnauthorized: false, maxVersion: 'TLSv1.2', timeout: 10_000 }, () => sock.write(auth));
+    sock.on('data', (chunk) => {
+      buf = buf.length ? Buffer.concat([buf, chunk]) : chunk;
+      while (buf.length >= 16) {
+        const size = buf.readUInt32LE(0);
+        if (size <= 0 || size > 8 * 1024 * 1024) { buf = Buffer.alloc(0); break; }
+        if (buf.length < 16 + size) break;
+        const frame = buf.subarray(16, 16 + size);
+        buf = buf.subarray(16 + size);
+        if (frame[0] === 0xff && frame[1] === 0xd8) onFrame(Buffer.from(frame));
+      }
+    });
+    sock.on('timeout', () => sock.destroy(new Error('camera timeout')));
+    sock.on('error', (e) => { log.warn?.(`[camera] bambu ${ip}: ${e.message}`); end(); });
+    sock.on('close', end);
+    resolve(() => { ended = true; sock.destroy(); });
+  });
+}
+
+export class BambuDriver extends EventEmitter {
+  constructor(cfg, { log, dataDir }) {
+    super();
+    this.cfg = cfg;
+    this.log = log;
+    this.brand = 'bambu';
+    this.report = {};
+    this.connected = false;
+    this.lastSeen = null;
+    this.client = null;
+    this.historyFile = dataDir ? path.join(dataDir, `history-${cfg.id}.json`) : null;
+    this.jobLog = this.loadHistory();
+    this.currentJob = null;
+    this.camera = new CameraRelay({ log, open: bambuCameraSource({ ip: cfg.ip, accessCode: cfg.accessCode, port: cfg.cameraPort || 6000, log }) });
+  }
+
+  get topicReport() { return `device/${this.cfg.serial}/report`; }
+  get topicRequest() { return `device/${this.cfg.serial}/request`; }
+
+  start() {
+    const { ip, accessCode, mqttPort = 8883 } = this.cfg;
+    const client = mqtt.connect(`mqtts://${ip}:${mqttPort}`, {
+      username: 'bblp',
+      password: accessCode,
+      rejectUnauthorized: false, // printers use a self-signed certificate
+      maxVersion: 'TLSv1.2',
+      reconnectPeriod: 5000,
+      connectTimeout: 10_000,
+      keepalive: 30,
+      clientId: `centauri-anywhere-${Math.random().toString(16).slice(2, 10)}`,
+    });
+    this.client = client;
+    client.on('connect', () => {
+      this.connected = true;
+      this.log.info?.(`[bambu] connected to ${this.cfg.name} at ${ip}`);
+      client.subscribe(this.topicReport, (err) => {
+        if (err) this.log.warn?.(`[bambu] subscribe failed: ${err.message}`);
+        this.pushAll();
+      });
+      this.emit('status');
+    });
+    client.on('message', (_topic, payload) => {
+      let msg;
+      try { msg = JSON.parse(payload.toString()); } catch { return; }
+      this.lastSeen = Date.now();
+      if (msg.print) {
+        merge(this.report, msg.print);
+        this.trackJob();
+        this.emit('status');
+      }
+    });
+    const down = () => { if (this.connected) { this.connected = false; this.emit('status'); } };
+    client.on('close', down);
+    client.on('offline', down);
+    client.on('error', (e) => this.log.warn?.(`[bambu] ${this.cfg.name}: ${e.message}`));
+    // A full report every few minutes keeps fields the printer only sends on change fresh.
+    this.pushTimer = setInterval(() => this.pushAll(), 5 * 60_000);
+  }
+
+  stop() {
+    clearInterval(this.pushTimer);
+    this.client?.end(true);
+    this.client = null;
+    this.connected = false;
+    this.camera.teardown();
+  }
+
+  pushAll() { this.publish({ pushing: { sequence_id: '0', command: 'pushall', version: 1, push_target: 1 } }).catch(() => {}); }
+
+  publish(obj) {
+    return new Promise((resolve, reject) => {
+      if (!this.client || !this.connected) return reject(Object.assign(new Error('Printer is offline'), { status: 503 }));
+      this.client.publish(this.topicRequest, JSON.stringify(obj), { qos: 0 }, (err) => (err ? reject(err) : resolve({ ok: true })));
+    });
+  }
+
+  status() {
+    return normalizeBambu({ report: this.report, connected: this.connected, ip: this.cfg.ip, name: this.cfg.name, model: this.cfg.model || 'Bambu Lab A1', lastSeen: this.lastSeen, serial: this.cfg.serial });
+  }
+
+  printCmd(command) { return this.publish({ print: { sequence_id: '0', command, param: '' } }); }
+  pause() { return this.printCmd('pause'); }
+  resume() { return this.printCmd('resume'); }
+  stopPrint() { return this.printCmd('stop'); }
+  async setLight(on) {
+    await this.publish({ system: { sequence_id: '0', command: 'ledctrl', led_node: 'chamber_light', led_mode: on ? 'on' : 'off', led_on_time: 500, led_off_time: 500, loop_times: 0, interval_time: 0 } });
+    setTimeout(() => this.pushAll(), 800);
+  }
+
+  // Bambu printers keep files on their SD card behind FTPS; not exposed here.
+  async files() { return []; }
+  async startPrint() {
+    throw Object.assign(new Error('Starting prints on Bambu printers is done from Bambu Studio or Handy for now'), { status: 501 });
+  }
+
+  // Bambu printers have no local print history, so the bridge keeps its own.
+  loadHistory() {
+    if (!this.historyFile || !fs.existsSync(this.historyFile)) return [];
+    try { return JSON.parse(fs.readFileSync(this.historyFile, 'utf8')).items || []; } catch { return []; }
+  }
+
+  saveHistory() {
+    if (!this.historyFile) return;
+    fs.writeFileSync(this.historyFile, JSON.stringify({ items: this.jobLog.slice(0, 100) }, null, 2));
+  }
+
+  trackJob() {
+    const r = this.report;
+    const state = r.gcode_state;
+    const name = r.subtask_name || (r.gcode_file ? String(r.gcode_file).replace(/^.*\//, '') : null);
+    if (['PREPARE', 'RUNNING', 'PAUSE'].includes(state) && name) {
+      if (!this.currentJob || this.currentJob.name !== name) {
+        const startedAt = num(r.gcode_start_time) ? num(r.gcode_start_time) * 1000 : Date.now();
+        this.currentJob = { id: `${this.cfg.id}-${startedAt}`, name, startedAt };
+      }
+      this.currentJob.layers = num(r.layer_num);
+      this.currentJob.totalLayers = num(r.total_layer_num);
+      return;
+    }
+    if (this.currentJob && ['FINISH', 'FAILED', 'IDLE'].includes(state)) {
+      const endedAt = Date.now();
+      const status = state === 'FINISH' ? 'completed' : state === 'FAILED' ? (num(r.print_error) ? 'failed' : 'stopped') : 'stopped';
+      this.jobLog.unshift({
+        ...this.currentJob,
+        endedAt,
+        durationSec: Math.round((endedAt - this.currentJob.startedAt) / 1000),
+        status,
+        errorReason: num(r.print_error) || 0,
+        layers: status === 'completed' ? this.currentJob.totalLayers : this.currentJob.layers,
+        thumbnail: null,
+      });
+      this.currentJob = null;
+      this.saveHistory();
+    }
+  }
+
+  async history() { return this.jobLog.slice(0, 30); }
+  allowsImage() { return false; }
+}

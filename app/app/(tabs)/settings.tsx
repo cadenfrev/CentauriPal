@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import * as Network from 'expo-network';
+import { router } from 'expo-router';
 
-import { PillTabs, PressScale } from '@/components/motion';
-import { Body, Button, Card, Field, Icon, Label, ProgressBar, ScreenHeader } from '@/components/ui';
+import { PillTabs, PressScale, Toggle } from '@/components/motion';
+import { ThemeToggle } from '@/components/ThemeToggle';
+import { Body, Button, Card, Field, Icon, Label, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
-import { client, normalizeUrl } from '@/lib/api';
+import { BRAND_LABEL, client, normalizeUrl } from '@/lib/api';
 import { confirm } from '@/lib/confirm';
-import { Appearance } from '@/lib/appearance';
-import { FoundPrinter, probePrinter, scanSubnet } from '@/lib/sdcp';
+import { usePrinters } from '@/lib/printers';
 import { CameraMode, ConnectionMode, useSettings } from '@/lib/settings';
 
 export default function SettingsScreen() {
@@ -21,43 +21,11 @@ export default function SettingsScreen() {
   const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const [tab, setTab] = useState<ConnectionMode>(settings.mode);
-  const [ip, setIp] = useState(settings.printerIp);
-  const [scan, setScan] = useState<number | null>(null);
-  const [found, setFound] = useState<FoundPrinter[] | null>(null);
-  const [localMsg, setLocalMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const [checking, setChecking] = useState(false);
+  const { printers } = usePrinters();
   const canLocal = Platform.OS !== 'web';
 
   useEffect(() => { setUrl(settings.url); setToken(settings.token); }, [settings.url, settings.token]);
-  useEffect(() => { setIp(settings.printerIp); }, [settings.printerIp]);
   useEffect(() => { setTab(settings.mode); }, [settings.mode]);
-
-  const search = async () => {
-    setFound(null);
-    setLocalMsg(null);
-    setScan(0);
-    try {
-      const phoneIp = await Network.getIpAddressAsync();
-      const hits = await scanSubnet(phoneIp, (d, total) => setScan(d / total));
-      setFound(hits);
-      if (!hits.length) setLocalMsg({ ok: false, text: 'No printer found. Check the printer is on and on the same Wi-Fi as this phone, or type its IP address below.' });
-    } catch (e: any) {
-      setLocalMsg({ ok: false, text: e.message });
-    } finally {
-      setScan(null);
-    }
-  };
-
-  const connectTo = async (target: string, name?: string) => {
-    setChecking(true);
-    setLocalMsg(null);
-    const hit = name ? { ip: target, name } : await probePrinter(target.trim());
-    setChecking(false);
-    if (!hit) return setLocalMsg({ ok: false, text: `No printer answered at ${target}. Check the address on the printer's network screen.` });
-    await settings.connectLocal(hit.ip);
-    setIp(hit.ip);
-    setLocalMsg({ ok: true, text: `Connected to ${hit.name} at ${hit.ip}.` });
-  };
 
   const dirty = normalizeUrl(url) !== settings.url || token.trim() !== settings.token;
 
@@ -68,10 +36,10 @@ export default function SettingsScreen() {
       const api = client({ url, token: token.trim() });
       const h = await api.health();
       if (!h?.ok) throw new Error('That address is not a Centauri Anywhere bridge.');
-      await api.status(); // checks the token
+      await api.printers(); // checks the token
       await settings.save({ url, token });
       await settings.setConnectionMode('bridge');
-      setResult({ ok: true, text: h.printerConnected ? 'Connected. The bridge can see your printer.' : 'Connected to the bridge, but it cannot reach the printer right now.' });
+      setResult({ ok: true, text: h.printerConnected ? 'Connected. The bridge can see your printers.' : 'Connected to the bridge. Add a printer below, or check that your printer is on.' });
     } catch (e: any) {
       setResult({ ok: false, text: e.message });
     } finally {
@@ -88,7 +56,7 @@ export default function SettingsScreen() {
             <Label>How to connect</Label>
             <PillTabs<ConnectionMode>
               value={tab}
-              onChange={(m) => { setTab(m); if (m === 'bridge' && settings.url && settings.token) settings.setConnectionMode('bridge'); if (m === 'local' && settings.printerIp) settings.setConnectionMode('local'); }}
+              onChange={(m) => { setTab(m); if (m === 'bridge' && settings.url && settings.token) settings.setConnectionMode('bridge'); if (m === 'local') settings.setConnectionMode('local'); }}
               options={[{ value: 'local', label: 'Home Wi-Fi only' }, { value: 'bridge', label: 'Anywhere' }]}
             />
             <Body style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
@@ -98,43 +66,13 @@ export default function SettingsScreen() {
             </Body>
             {settings.api ? (
               <Text style={{ color: t.good, fontSize: 13, fontWeight: '600' }}>
-                In use: {settings.mode === 'local' ? `Home Wi-Fi (${settings.printerIp})` : 'Anywhere (bridge)'}
+                In use: {settings.mode === 'local' ? 'Home Wi-Fi' : 'Anywhere (bridge)'}
               </Text>
             ) : null}
           </Card>
         ) : null}
 
-        {tab === 'local' && canLocal ? (
-          <Card>
-            <Label>Find your printer</Label>
-            {scan != null ? (
-              <View style={{ gap: 8 }}>
-                <ProgressBar value={scan * 100} color={t.ink} />
-                <Text style={{ color: t.muted, fontSize: 13 }}>Searching your network… {Math.round(scan * 100)}%</Text>
-              </View>
-            ) : (
-              <Button title="Search my network" icon="printer" onPress={search} />
-            )}
-            {found?.map((p) => {
-              const current = settings.mode === 'local' && settings.printerIp === p.ip;
-              return (
-                <PressScale key={p.ip} onPress={() => connectTo(p.ip, p.name)}>
-                  <View style={[styles.found, { backgroundColor: t.track }]}>
-                    <Icon name="printer" size={18} color={t.tint} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={{ color: t.text, fontSize: 15, fontWeight: '600' }}>{p.name}</Text>
-                      <Text style={{ color: t.muted, fontSize: 12 }}>{p.ip}</Text>
-                    </View>
-                    <Text style={{ color: current ? t.good : t.text, fontSize: 13, fontWeight: '600' }}>{current ? 'Connected' : 'Use this'}</Text>
-                  </View>
-                </PressScale>
-              );
-            })}
-            <Field label="Or type the printer's IP address" value={ip} onChangeText={setIp} placeholder="192.168.1.50" keyboardType="numbers-and-punctuation" />
-            <Button title="Connect" kind="secondary" onPress={() => connectTo(ip)} busy={checking} disabled={!/^\d+\.\d+\.\d+\.\d+$/.test(ip.trim())} />
-            {localMsg ? <Body style={{ color: localMsg.ok ? t.good : t.bad, fontSize: 14 }}>{localMsg.text}</Body> : null}
-          </Card>
-        ) : (
+        {tab === 'bridge' || !canLocal ? (
           <Card>
             <Label>Bridge connection</Label>
             <Field
@@ -149,16 +87,53 @@ export default function SettingsScreen() {
             <Button title={dirty || settings.mode !== 'bridge' || !settings.api ? 'Test and save' : 'Test connection'} onPress={testAndSave} busy={testing} disabled={!url.trim() || !token.trim()} />
             {result ? <Body style={{ color: result.ok ? t.good : t.bad }}>{result.text}</Body> : null}
           </Card>
-        )}
+        ) : null}
+
+        {settings.api && settings.mode === tab ? (
+          <Card>
+            <Label>Printers</Label>
+            {printers?.map((p) => (
+              <PressScale key={p.id} onPress={() => router.push({ pathname: '/printers/add', params: { id: p.id } })}>
+                <View style={[styles.found, { backgroundColor: t.track }]}>
+                  <View style={[styles.brandDot, { backgroundColor: p.brand === 'bambu' ? '#00ae42' : t.tint }]}>
+                    <Icon name="printer" size={15} color="#fff" />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: t.text, fontSize: 15, fontWeight: '600' }} numberOfLines={1}>{p.name}</Text>
+                    <Text style={{ color: t.muted, fontSize: 12 }}>{BRAND_LABEL[p.brand]} {p.model} · {p.ip}</Text>
+                  </View>
+                  <Icon name="chevron" size={14} color={t.muted} />
+                </View>
+              </PressScale>
+            ))}
+            {printers && !printers.length ? (
+              <Body style={{ color: t.muted, fontSize: 13 }}>
+                {settings.mode === 'local' ? 'Search your Wi-Fi to find your printer.' : 'The bridge has no printers yet.'}
+              </Body>
+            ) : null}
+            <Button title="Add printer" icon="plus" kind={printers?.length ? 'secondary' : 'primary'} onPress={() => router.push('/printers/add')} />
+            {settings.mode === 'local' ? (
+              <Body style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>Home Wi-Fi mode supports Elegoo printers. Bambu Lab printers need the bridge.</Body>
+            ) : null}
+          </Card>
+        ) : null}
 
         <Card>
           <Label>Appearance</Label>
-          <PillTabs<Appearance>
-            value={settings.appearance}
-            onChange={settings.setAppearance}
-            options={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]}
-          />
-          <Body style={{ color: t.muted, fontSize: 13 }}>System follows your phone's dark mode setting.</Body>
+          <View style={styles.rowBetween}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>{t.scheme === 'dark' ? 'Dark mode' : 'Light mode'}</Text>
+              <Text style={{ color: t.muted, fontSize: 13 }}>Tap the switch to change</Text>
+            </View>
+            <ThemeToggle />
+          </View>
+          <View style={[styles.rowBetween, { marginTop: 4 }]}>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={{ color: t.text, fontSize: 15, fontWeight: '500' }}>Match my phone</Text>
+              <Text style={{ color: t.muted, fontSize: 13 }}>Follows your phone's dark mode setting</Text>
+            </View>
+            <Toggle value={settings.appearance === 'system'} onChange={(on) => settings.setAppearance(on ? 'system' : t.scheme)} />
+          </View>
         </Card>
 
         <Card>
@@ -187,12 +162,12 @@ export default function SettingsScreen() {
           <Button
             title="Disconnect this device"
             kind="secondary"
-            onPress={async () => { if (await confirm('Disconnect?', 'This removes the saved printer, bridge address and token from this device.', 'Disconnect', true)) settings.forget(); }}
+            onPress={async () => { if (await confirm('Disconnect?', 'This removes the saved bridge address and token from this device and switches off Home Wi-Fi mode.', 'Disconnect', true)) settings.forget(); }}
           />
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.1</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.3</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -200,6 +175,8 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  brandDot: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   found: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, padding: 14 },
   content: { paddingHorizontal: 16, gap: 12, paddingBottom: 40, maxWidth: 720, width: '100%', alignSelf: 'center' },
 });

@@ -1,5 +1,5 @@
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,18 +9,19 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { PressScale } from '@/components/motion';
 import { Icon } from '@/components/ui';
 import { WebFrame } from '@/components/WebFrame';
-import { useLiveStatus } from '@/lib/api';
 import { cleanFilename, duration } from '@/lib/format';
+import { usePrinter } from '@/lib/printers';
 import { useSettings } from '@/lib/settings';
 import { useWebSource } from '@/lib/useWebSource';
 
 // Fullscreen camera. Rotating the phone switches to landscape here; the
 // rest of the app stays in portrait. Tap anywhere to show or hide the controls.
 export default function CameraScreen() {
-  const { api, cameraMode } = useSettings();
+  const { cameraMode } = useSettings();
+  const { printer: id } = useLocalSearchParams<{ printer: string }>();
+  const { client, status, info } = usePrinter(id);
   const insets = useSafeAreaInsets();
-  const { status } = useLiveStatus(api);
-  const source = useWebSource(api ? () => api.cameraSource(cameraMode) : null, [api, cameraMode]);
+  const source = useWebSource(client ? () => client.cameraSource(cameraMode) : null, [client, cameraMode]);
   const [controls, setControls] = useState(true);
   const [landscape, setLandscape] = useState(false);
   const fade = useSharedValue(1);
@@ -83,7 +84,7 @@ export default function CameraScreen() {
             <View style={styles.pill}>
               <View style={[styles.dot, { backgroundColor: status.connected ? (status.state === 'paused' ? '#fbbf24' : '#4ade80') : '#ff6b6b' }]} />
               <Text style={styles.pillText} numberOfLines={1}>
-                {status.connected ? status.stateLabel : 'Offline'}
+                {info ? `${info.name} · ` : ''}{status.connected ? status.stateLabel : 'Offline'}
                 {working && job?.progress != null ? ` · ${Math.round(job.progress)}%` : ''}
                 {working && job?.remainingSec ? ` · ${duration(job.remainingSec)} left` : ''}
               </Text>

@@ -55,6 +55,7 @@ export class ProjectStore {
 
   // Fill in settings for models saved before settings existed.
   withDefaults(p) {
+    if (!Array.isArray(p.links)) p.links = [];
     for (const m of p.models) {
       m.settings = cleanSettings(m.settings);
       if (m.dims === undefined) { try { m.dims = stlBounds(this.modelPath(m.id)); } catch { m.dims = null; } }
@@ -80,6 +81,7 @@ export class ProjectStore {
       notes: clean(notes, 20000),
       status: PROJECT_STATUSES.includes(status) ? status : 'active',
       models: [],
+      links: [],
       prints: [],
       createdAt: now,
       updatedAt: now,
@@ -153,6 +155,48 @@ export class ProjectStore {
       if (m) return { project: p, model: m };
     }
     return null;
+  }
+
+  // Links to model pages on Printables, MakerWorld, Thingiverse, ...
+  addLink(projectId, { url, title, site, image, description }) {
+    const p = this.get(projectId);
+    if (!p) return null;
+    const existing = p.links.find((l) => l.url === url);
+    if (existing) return existing;
+    const l = {
+      id: crypto.randomUUID(),
+      url: clean(url, 2000),
+      title: clean(title, 200) || clean(site, 60) || 'Model link',
+      site: clean(site, 60),
+      image: image && /^https?:\/\//.test(image) ? clean(image, 2000) : null,
+      description: clean(description, 300) || null,
+      addedAt: new Date().toISOString(),
+    };
+    p.links.unshift(l);
+    p.updatedAt = l.addedAt;
+    this.save();
+    return l;
+  }
+
+  updateLink(projectId, linkId, patch) {
+    const p = this.get(projectId);
+    const l = p?.links.find((x) => x.id === linkId);
+    if (!l) return null;
+    if (patch.title != null) l.title = clean(patch.title, 200) || l.title;
+    p.updatedAt = new Date().toISOString();
+    this.save();
+    return l;
+  }
+
+  removeLink(projectId, linkId) {
+    const p = this.get(projectId);
+    if (!p) return false;
+    const before = p.links.length;
+    p.links = p.links.filter((l) => l.id !== linkId);
+    if (p.links.length === before) return false;
+    p.updatedAt = new Date().toISOString();
+    this.save();
+    return true;
   }
 
   // Remember which print jobs belonged to a project.

@@ -127,11 +127,29 @@ Before building, change `ios.bundleIdentifier` and `android.package` in `app/app
 
 In the app, open **Settings**, enter the bridge address and token, and tap **Test and save**.
 
+## More than one printer (Elegoo and Bambu Lab)
+
+The home screen shows every printer you add, each with its live camera, progress, time left and temperatures. Tap a printer for its full page.
+
+Add printers from the **Add** button on the home screen or from **Settings → Printers**. **Search my network** finds Elegoo printers (UDP discovery) and Bambu printers (they announce themselves on UDP 2021), or you can type the IP address.
+
+**Bambu Lab A1, A1 mini, P1S, P1P** (needs the bridge, so Anywhere mode):
+
+1. On the printer's screen, open Settings → Network (WLAN). Note the **IP address** and the **access code**.
+2. Find the **serial number** in the printer's device info or in Bambu Handy.
+3. Add the printer in the app with those three. The access code stays in `bridge/data/printers.json` on your bridge and is never sent back to the app.
+4. Status and camera work right away. For **pause, stop and the light**, recent Bambu firmware also needs **LAN Only mode** and **Developer mode** turned on in the same Network menu. Without them the printer ignores those commands.
+
+Bambu printers don't keep a print history, so the bridge records each job it sees finish and shows those under Recent prints. Starting prints on a Bambu printer is still done from Bambu Studio or Handy.
+
+Home Wi-Fi mode (no bridge) supports several Elegoo printers. Bambu printers need the bridge because they only talk over an encrypted connection the phone can't open by itself.
+
 ## What's in the app
 
+- **Home**: every printer at a glance with its camera feed. A day and night switch in the corner changes the theme, with the sun turning into a moon.
 - **Printer**: live state, progress with layer count, time left and a finish time, camera (live or a data saver mode with a still every 2 s; tap it for fullscreen, and rotate to landscape), nozzle, bed and chamber temperatures, chamber light, pause and resume, and hold-to-stop (press and hold so a stray tap can't cancel a print).
 - **Recent prints**: the printer's own history with a picture of each print, when it ran, how long it took and whether it finished, failed or was stopped. Tap one to print it again if the file is still on the printer.
-- **Projects**: Active, Saved for later and Done. Each has STL models, notes that save themselves, and a log of prints you add from the printer's current job.
+- **Projects**: Active, Saved for later and Done. Each has STL models, links to model pages (Printables, MakerWorld, Thingiverse, Thangs, Cults and others, saved with the page's title and picture), notes that save themselves, and a log of prints you add from any printer's current job.
 - **Each STL**: a 3D preview you can rotate and zoom, plus print settings that are saved with it: scale (with the printed size and a check against the 256 mm build volume), material, filament color (the preview takes that color), layer height, infill, supports, copies and notes. Changes save automatically and show up on every phone.
 - **Settings**: Home Wi-Fi or Anywhere mode, printer search, bridge address, token (stored in the iOS Keychain or Android Keystore), appearance (System, Light or Dark), camera mode.
 
@@ -141,7 +159,8 @@ The look follows the reference videos: a soft grey canvas, white rounded cards, 
 
 ```bash
 cd bridge
-npm run mock-printer          # pretend printer with a test camera
+npm run mock-printer          # pretend Centauri Carbon with a test camera
+npm run mock-bambu            # pretend Bambu A1 (serial MOCKA1SERIAL01, access code 12345678)
 PRINTER_IP=127.0.0.1 npm start
 ```
 
@@ -166,8 +185,13 @@ cd app && npm run build:web
 | Method and path | What it does |
 | --- | --- |
 | `GET /api/health` | No token needed. Checks the bridge is up |
-| `GET /api/status` | Current printer status |
-| `WS /api/live?token=` | Pushes status updates |
+| `GET/POST /api/printers` | All printers with their status, or add one `{ brand, name, ip, model, serial, accessCode }` |
+| `GET /api/printers/discover` | Search the network for Elegoo and Bambu printers |
+| `GET/PATCH/DELETE /api/printers/:id` | One printer (an empty access code on PATCH keeps the saved one) |
+| `/api/printers/:id/status` · `print/*` · `light` · `files` · `history` · `camera/*` | The same routes as below, for one printer |
+| `POST /api/projects/:id/links` `{ "url": "…" }` · `DELETE …/links/:linkId` | Save or remove a model page link |
+| `GET /api/status` | First printer's status (the routes below act on the first printer, for older apps) |
+| `WS /api/live?token=` | Pushes `printers` (all statuses) and `status` (first printer) messages |
 | `POST /api/print/pause` · `resume` · `stop` | Job control |
 | `POST /api/light` `{ "on": true }` | Chamber light |
 | `GET /api/camera/stream` · `snapshot` | MJPEG stream or one JPEG |

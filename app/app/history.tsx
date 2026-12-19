@@ -1,4 +1,4 @@
-import { Stack, useFocusEffect } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, View } from 'react-native';
 
@@ -8,11 +8,14 @@ import { Body, Card, Empty } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
 import type { HistoryItem } from '@/lib/api';
 import { printAgain } from '@/lib/history';
-import { useSettings } from '@/lib/settings';
+import { usePrinter } from '@/lib/printers';
 
 export default function HistoryScreen() {
   const t = useTheme();
-  const { api } = useSettings();
+  const { printer: id } = useLocalSearchParams<{ printer: string }>();
+  const { client: api, info } = usePrinter(id);
+  const fromBridge = info?.capabilities.history === 'bridge';
+  const canReprint = info?.capabilities.startPrint !== false;
   const [items, setItems] = useState<HistoryItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -31,7 +34,7 @@ export default function HistoryScreen() {
 
   return (
     <View style={{ flex: 1, backgroundColor: t.background }}>
-      <Stack.Screen options={{ title: 'Recent prints' }} />
+      <Stack.Screen options={{ title: info ? `${info.name} prints` : 'Recent prints' }} />
       <FlatList
         contentContainerStyle={styles.content}
         data={items || []}
@@ -39,7 +42,11 @@ export default function HistoryScreen() {
         refreshControl={<RefreshControl refreshing={refreshing} tintColor={t.muted} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}
         ListHeaderComponent={
           <View style={{ gap: 8, marginBottom: 4 }}>
-            <Body style={{ color: t.muted, fontSize: 13 }}>From your printer's memory. Tap a print to start it again if its file is still on the printer.</Body>
+            <Body style={{ color: t.muted, fontSize: 13 }}>
+              {fromBridge
+                ? 'Bambu printers keep no print history, so your bridge records every job it sees from the moment the printer was added.'
+                : "From your printer's memory. Tap a print to start it again if its file is still on the printer."}
+            </Body>
             {error ? <Body style={{ color: t.bad }}>{error}</Body> : null}
           </View>
         }
@@ -60,7 +67,7 @@ export default function HistoryScreen() {
         renderItem={({ item }) => (
           <FadeIn>
             <Card>
-              <HistoryRow item={item} onPress={() => api && printAgain(api, item)} />
+              <HistoryRow item={item} onPress={api && canReprint ? () => printAgain(api, item) : undefined} />
             </Card>
           </FadeIn>
         )}

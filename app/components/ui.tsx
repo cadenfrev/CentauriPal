@@ -25,6 +25,9 @@ export const icons = {
   close: { ios: 'xmark', android: 'close', web: 'close' },
   history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
   rotate: { ios: 'rotate.right', android: 'screen_rotation', web: 'screen_rotation' },
+  link: { ios: 'link', android: 'link', web: 'link' },
+  sun: { ios: 'sun.max.fill', android: 'light_mode', web: 'light_mode' },
+  moon: { ios: 'moon.fill', android: 'dark_mode', web: 'dark_mode' },
 } satisfies Record<string, SymbolName>;
 
 export function Icon({ name, size = 20, color }: { name: keyof typeof icons; size?: number; color?: string }) {
@@ -154,11 +157,11 @@ export function BigNumber({
 }
 
 // Screen title block: small muted line, large title, optional action on the right.
-export function ScreenHeader({ eyebrow, title, right }: { eyebrow?: string; title: string; right?: ReactNode }) {
+export function ScreenHeader({ eyebrow, title, right, noInset }: { eyebrow?: string; title: string; right?: ReactNode; noInset?: boolean }) {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <View style={{ paddingTop: insets.top + 12, gap: 4, marginBottom: 4 }}>
+    <View style={{ paddingTop: noInset ? 4 : insets.top + 12, gap: 4, marginBottom: 4 }}>
       {eyebrow ? <Text style={{ color: t.muted, fontSize: 13 }} numberOfLines={1}>{eyebrow}</Text> : null}
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
         <Text style={{ color: t.text, fontSize: 30, fontWeight: '600', letterSpacing: -0.8, flex: 1 }} numberOfLines={2}>{title}</Text>

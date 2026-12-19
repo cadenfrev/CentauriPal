@@ -23,10 +23,10 @@ export function tick(kind: 'light' | 'medium' | 'success' | 'warning' = 'light')
 
 // Anything tappable that should shrink a little under the finger.
 export function PressScale({
-  children, onPress, disabled, style, scaleTo = 0.97, accessibilityLabel, hitSlop, flex,
+  children, onPress, disabled, style, scaleTo = 0.97, accessibilityLabel, hitSlop, flex, dimWhenDisabled = true,
 }: {
   children: ReactNode; onPress?: () => void; disabled?: boolean; style?: StyleProp<ViewStyle>;
-  scaleTo?: number; accessibilityLabel?: string; hitSlop?: number; flex?: boolean;
+  scaleTo?: number; accessibilityLabel?: string; hitSlop?: number; flex?: boolean; dimWhenDisabled?: boolean;
 }) {
   const s = useSharedValue(1);
   const a = useAnimatedStyle(() => ({ transform: [{ scale: s.value }] }));
@@ -40,7 +40,7 @@ export function PressScale({
       style={flex ? { flex: 1 } : undefined}
       onPressIn={() => { s.value = withSpring(scaleTo, SPRING); }}
       onPressOut={() => { s.value = withSpring(1, SPRING); }}>
-      <Animated.View style={[a, style, disabled && { opacity: 0.4 }]}>{children}</Animated.View>
+      <Animated.View style={[a, style, disabled && dimWhenDisabled && { opacity: 0.4 }]}>{children}</Animated.View>
     </Pressable>
   );
 }

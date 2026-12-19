@@ -6,3 +6,4 @@ app/ios/
 app/android/
 *.log
 .DS_Store
+bridge/dev/.certs/

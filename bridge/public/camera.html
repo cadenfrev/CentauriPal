@@ -18,6 +18,8 @@
   // which uses far less mobile data.
   const p = new URLSearchParams(location.search);
   const token = encodeURIComponent(p.get('token') || '');
+  const printer = p.get('printer');
+  const camBase = printer ? `/api/printers/${encodeURIComponent(printer)}/camera` : '/api/camera';
   const mode = p.get('mode') === 'snapshot' ? 'snapshot' : 'live';
   const img = document.getElementById('cam');
   const msg = document.getElementById('msg');
@@ -34,9 +36,9 @@
 
   function start() {
     if (mode === 'live') {
-      img.src = `/api/camera/stream?token=${token}&t=${Date.now()}`;
+      img.src = `${camBase}/stream?token=${token}&t=${Date.now()}`;
     } else {
-      img.src = `/api/camera/snapshot?token=${token}&t=${Date.now()}`;
+      img.src = `${camBase}/snapshot?token=${token}&t=${Date.now()}`;
     }
   }
   if (mode === 'snapshot') {

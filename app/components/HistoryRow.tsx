@@ -12,7 +12,7 @@ export function HistoryRow({ item, onPress, compact }: { item: HistoryItem; onPr
   const color = item.status === 'completed' ? t.good : item.status === 'failed' ? t.bad : item.status === 'stopped' ? t.warn : t.muted;
   const size = compact ? 48 : 64;
   return (
-    <PressScale onPress={onPress} disabled={!onPress}>
+    <PressScale onPress={onPress} disabled={!onPress} dimWhenDisabled={false}>
       <View style={styles.row}>
         <View style={[styles.thumb, { width: size, height: size, backgroundColor: t.track }]}>
           {item.thumbnail ? (

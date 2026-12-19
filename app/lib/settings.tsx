@@ -97,7 +97,7 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const api = useMemo(() => {
-    if (mode === 'local') return printerIp ? localClient(printerIp) : null;
+    if (mode === 'local') return localClient(printerIp);
     return url && token ? client({ url, token }) : null;
   }, [mode, printerIp, url, token]);
 

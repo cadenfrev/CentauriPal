@@ -1,14 +1,16 @@
 import * as DocumentPicker from 'expo-document-picker';
+import * as WebBrowser from 'expo-web-browser';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { Pill, PillTabs, ProgressButton, PressScale } from '@/components/motion';
 import { Body, Card, Empty, Icon, Label } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
-import { Model, Project, ProjectStatus } from '@/lib/api';
+import { Model, Project, ProjectLink, ProjectStatus } from '@/lib/api';
 import { confirm, notify } from '@/lib/confirm';
 import { bytes, cleanFilename, relativeDate } from '@/lib/format';
+import { usePrinters } from '@/lib/printers';
 import { useSettings } from '@/lib/settings';
 
 export default function ProjectScreen() {
@@ -20,7 +22,10 @@ export default function ProjectScreen() {
   const [notes, setNotes] = useState('');
   const [name, setName] = useState('');
   const [upload, setUpload] = useState<number | null>(null);
-  const [logging, setLogging] = useState(false);
+  const [logging, setLogging] = useState<string | null>(null);
+  const [linkUrl, setLinkUrl] = useState('');
+  const [addingLink, setAddingLink] = useState(false);
+  const { printers, statuses } = usePrinters();
   const saveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const load = useCallback(async () => {
@@ -106,16 +111,43 @@ export default function ProjectScreen() {
     }
   };
 
-  const logCurrentPrint = async () => {
-    setLogging(true);
+  const logCurrentPrint = async (printerId?: string) => {
+    setLogging(printerId || 'any');
     try {
-      setProject(await api.logPrint(project.id));
+      setProject(await api.logPrint(project.id, printerId));
     } catch (e: any) {
       notify('Could not add print', e.message);
     } finally {
-      setLogging(false);
+      setLogging(null);
     }
   };
+
+  const addLink = async () => {
+    if (!linkUrl.trim()) return;
+    setAddingLink(true);
+    try {
+      const r = await api.addLink(project.id, linkUrl);
+      setProject(r.project);
+      setLinkUrl('');
+    } catch (e: any) {
+      notify('Could not add link', e.message);
+    } finally {
+      setAddingLink(false);
+    }
+  };
+
+  const removeLink = async (l: ProjectLink) => {
+    if (!(await confirm('Remove link?', `${l.title} will be removed from this project.`, 'Remove', true))) return;
+    try {
+      setProject((await api.removeLink(project.id, l.id)).project);
+    } catch (e: any) {
+      notify('Could not remove link', e.message);
+    }
+  };
+
+  // Printers with a job on them, to log the right one.
+  const busyPrinters = (printers || []).filter((p) => ['printing', 'preparing', 'pausing', 'paused', 'complete'].includes(statuses[p.id]?.state));
+  const logTargets = busyPrinters.length ? busyPrinters : (printers || []).slice(0, 1);
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined} keyboardVerticalOffset={90}>
@@ -171,6 +203,30 @@ export default function ProjectScreen() {
         </Card>
 
         <Card>
+          <Label>Model links</Label>
+          {project.links?.length ? (
+            project.links.map((l) => <LinkRow key={l.id} link={l} onRemove={() => removeLink(l)} />)
+          ) : (
+            <Body style={{ color: t.muted, fontSize: 14 }}>Save model pages from Printables, MakerWorld, Thingiverse, Thangs or Cults to come back to them.</Body>
+          )}
+          <View style={styles.linkInput}>
+            <TextInput
+              value={linkUrl}
+              onChangeText={setLinkUrl}
+              onSubmitEditing={addLink}
+              placeholder="Paste a link to a model page"
+              placeholderTextColor={t.muted}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+              returnKeyType="done"
+              style={[styles.linkField, { color: t.text, backgroundColor: t.card, borderColor: t.border }]}
+            />
+            <Pill title="Add" icon="link" busy={addingLink} disabled={!linkUrl.trim()} onPress={addLink} />
+          </View>
+        </Card>
+
+        <Card>
           <Label>Notes</Label>
           <TextInput
             value={notes}
@@ -188,18 +244,62 @@ export default function ProjectScreen() {
             project.prints.map((p, i) => (
               <View key={i} style={styles.row}>
                 <Body style={{ flex: 1 }} numberOfLines={1}>{cleanFilename(p.filename)}</Body>
-                <Text style={{ color: t.muted, fontSize: 12 }}>{p.state}{p.progress != null ? ` ${Math.round(p.progress)}%` : ''} · {relativeDate(p.at)}</Text>
+                <Text style={{ color: t.muted, fontSize: 12 }}>{p.printerName && (printers?.length || 0) > 1 ? `${p.printerName} · ` : ''}{p.state}{p.progress != null ? ` ${Math.round(p.progress)}%` : ''} · {relativeDate(p.at)}</Text>
               </View>
             ))
           ) : (
             <Body style={{ color: t.muted }}>Add the printer's current job here to keep a record of what you printed for this project.</Body>
           )}
-          <Pill title="Add current print" kind="soft" busy={logging} onPress={logCurrentPrint} />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+            {logTargets.length > 1 || (logTargets.length === 1 && (printers?.length || 0) > 1) ? (
+              logTargets.map((p) => (
+                <Pill key={p.id} title={`Add from ${p.name}`} kind="soft" busy={logging === p.id} onPress={() => logCurrentPrint(p.id)} />
+              ))
+            ) : (
+              <Pill title="Add current print" kind="soft" busy={logging != null} onPress={() => logCurrentPrint(logTargets[0]?.id)} />
+            )}
+          </View>
         </Card>
 
         <Pill title="Delete project" kind="soft" icon="trash" onPress={removeProject} />
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+const SITE_COLORS: Record<string, string> = {
+  Printables: '#fa6831', MakerWorld: '#00ae42', Thingiverse: '#248bfb', Thangs: '#6f4cff', Cults: '#e0245e', MyMiniFactory: '#0b8bd7',
+};
+
+function LinkRow({ link, onRemove }: { link: ProjectLink; onRemove: () => void }) {
+  const t = useTheme();
+  const [broken, setBroken] = useState(false);
+  const color = SITE_COLORS[link.site] || t.tint;
+  return (
+    <View style={[styles.modelRow, { borderColor: t.border }]}>
+      <PressScale flex style={styles.modelMain} onPress={() => WebBrowser.openBrowserAsync(link.url).catch(() => notify('Could not open link', link.url))}>
+        <View style={[styles.linkThumb, { backgroundColor: color }]}>
+          {link.image && !broken ? (
+            <Image source={{ uri: link.image }} style={StyleSheet.absoluteFill} resizeMode="cover" onError={() => setBroken(true)} />
+          ) : (
+            <Text style={styles.linkInitial}>{(link.site || '?').slice(0, 1).toUpperCase()}</Text>
+          )}
+        </View>
+        <View style={{ flex: 1, gap: 2 }}>
+          <Text style={{ color: t.text, fontSize: 15, fontWeight: '500' }} numberOfLines={2}>{link.title}</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={[styles.siteDot, { backgroundColor: color }]} />
+            <Text style={{ color: t.muted, fontSize: 12 }} numberOfLines={1}>{link.site}</Text>
+          </View>
+        </View>
+        <View style={[styles.viewPill, { backgroundColor: t.track }]}>
+          <Text style={{ color: t.text, fontSize: 12, fontWeight: '600' }}>Visit</Text>
+        </View>
+      </PressScale>
+      <Pressable hitSlop={10} onPress={onRemove} accessibilityLabel={`Remove ${link.title}`}>
+        <Icon name="trash" size={18} color={t.muted} />
+      </Pressable>
+    </View>
   );
 }
 
@@ -224,5 +324,10 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   modelRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, borderBottomWidth: StyleSheet.hairlineWidth },
   modelMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  linkInput: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  linkField: { flex: 1, minWidth: 0, height: 46, borderRadius: 23, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 16, fontSize: 15 },
+  linkThumb: { width: 52, height: 52, borderRadius: 14, overflow: 'hidden', alignItems: 'center', justifyContent: 'center' },
+  linkInitial: { color: '#fff', fontSize: 20, fontWeight: '700' },
+  siteDot: { width: 6, height: 6, borderRadius: 3 },
   notes: { minHeight: 120, textAlignVertical: 'top', fontSize: 15, lineHeight: 21, borderWidth: StyleSheet.hairlineWidth, borderRadius: 16, padding: 14 },
 });

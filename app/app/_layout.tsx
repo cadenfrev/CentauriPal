@@ -7,8 +7,10 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import 'react-native-reanimated';
 
+import { ThemeTransitionProvider } from '@/components/ThemeToggle';
 import { useColorScheme } from '@/components/useColorScheme';
 import palette from '@/constants/Colors';
+import { PrintersProvider } from '@/lib/printers';
 import { SettingsProvider, useSettings } from '@/lib/settings';
 
 export { ErrorBoundary } from 'expo-router';
@@ -33,7 +35,9 @@ export default function RootLayout() {
 
   return (
     <SettingsProvider>
-      <RootLayoutNav fontsLoaded={loaded} />
+      <PrintersProvider>
+        <RootLayoutNav fontsLoaded={loaded} />
+      </PrintersProvider>
     </SettingsProvider>
   );
 }
@@ -63,14 +67,18 @@ function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
 
   return (
     <ThemeProvider value={theme}>
+      <ThemeTransitionProvider>
       <StatusBar style={scheme === 'dark' ? 'light' : 'dark'} />
       <Stack screenOptions={{ headerShadowVisible: false, headerStyle: { backgroundColor: p.background }, headerTintColor: p.text, headerBackButtonDisplayMode: 'minimal' }}>
         <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
         <Stack.Screen name="project/[id]" options={{ title: 'Project' }} />
         <Stack.Screen name="model/[id]" options={{ title: '3D preview' }} />
+        <Stack.Screen name="printer/[id]" options={{ title: 'Printer' }} />
+        <Stack.Screen name="printers/add" options={{ title: 'Add printer', presentation: 'modal' }} />
         <Stack.Screen name="history" options={{ title: 'Recent prints' }} />
         <Stack.Screen name="camera" options={{ headerShown: false, presentation: 'fullScreenModal', animation: 'fade' }} />
       </Stack>
+      </ThemeTransitionProvider>
     </ThemeProvider>
   );
 }

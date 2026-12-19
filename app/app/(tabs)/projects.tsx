@@ -129,7 +129,7 @@ export default function ProjectsScreen() {
               <View style={{ flex: 1, gap: 3 }}>
                 <Text style={{ color: t.text, fontSize: 16, fontWeight: '600', letterSpacing: -0.2 }} numberOfLines={1}>{item.name}</Text>
                 <Text style={{ color: t.muted, fontSize: 13 }} numberOfLines={1}>
-                  {item.models.length} {item.models.length === 1 ? 'model' : 'models'} · updated {relativeDate(item.updatedAt)}
+                  {item.models.length} {item.models.length === 1 ? 'model' : 'models'}{item.links?.length ? ` · ${item.links.length} ${item.links.length === 1 ? 'link' : 'links'}` : ''} · updated {relativeDate(item.updatedAt)}
                 </Text>
               </View>
               <Icon name="chevron" size={14} color={t.muted} />

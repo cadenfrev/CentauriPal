@@ -3,9 +3,12 @@
 // only works while the phone is on the same network as the printer.
 import { Directory, File, Paths } from 'expo-file-system';
 
-import type { Client, Model, ModelSettings, Project, ProjectStatus, WebSource } from './api';
+import * as Network from 'expo-network';
+
+import type { Client, Model, ModelSettings, PrinterClient, PrinterEntry, PrinterInfo, PrinterInput, Project, ProjectLink, ProjectStatus, WebSource } from './api';
 import { ApiError } from './api';
-import { CMD, printerFor } from './sdcp';
+import { fetchPreview } from './links';
+import { CMD, printerFor, probePrinter, scanSubnet } from './sdcp';
 import { normalize, normalizeHistory } from './status';
 import { localViewerHtml } from './viewerHtml';
 
@@ -105,7 +108,7 @@ class LocalProjects {
     const p: Project = {
       id: uuid(), name: clean(input.name, 120) || 'Untitled project', notes: clean(input.notes, 20000),
       status: STATUSES.includes(input.status as ProjectStatus) ? (input.status as ProjectStatus) : 'active',
-      models: [], prints: [], createdAt: now, updatedAt: now,
+      models: [], links: [], prints: [], createdAt: now, updatedAt: now,
     };
     (await this.load()).push(p);
     await this.save();
@@ -172,7 +175,29 @@ class LocalProjects {
     await this.save();
   }
 
-  async logPrint(projectId: string, entry: { filename: string; state: string; progress: number | null }) {
+  async addLink(projectId: string, raw: string) {
+    const p = await this.get(projectId);
+    p.links = p.links || [];
+    const preview = await fetchPreview(raw);
+    let link = p.links.find((l) => l.url === preview.url);
+    if (!link) {
+      link = { id: uuid(), ...preview, title: clean(preview.title, 200) || preview.site, addedAt: new Date().toISOString() } as ProjectLink;
+      p.links.unshift(link);
+      p.updatedAt = link.addedAt;
+      await this.save();
+    }
+    return { link, project: p };
+  }
+
+  async removeLink(projectId: string, linkId: string) {
+    const p = await this.get(projectId);
+    p.links = (p.links || []).filter((l) => l.id !== linkId);
+    p.updatedAt = new Date().toISOString();
+    await this.save();
+    return { project: p };
+  }
+
+  async logPrint(projectId: string, entry: { filename: string; state: string; progress: number | null; printerName?: string | null }) {
     const p = await this.get(projectId);
     p.prints = [{ ...entry, at: new Date().toISOString() }, ...(p.prints || [])].slice(0, 50);
     p.updatedAt = new Date().toISOString();
@@ -185,11 +210,77 @@ class LocalProjects {
   }
 }
 
+// Printers saved on this phone for Home Wi-Fi mode (Elegoo only: Bambu
+// printers need an encrypted MQTT connection that only the bridge can make).
+type LocalPrinter = { id: string; ip: string; name: string };
+const ELEGOO_CAPS = { history: 'printer' as const, files: true, startPrint: true, controlsNeedDevMode: false };
+
+class LocalPrinters {
+  private file = new File(Paths.document, 'centauri', 'printers.json');
+  private cache: LocalPrinter[] | null = null;
+
+  async list(seedIp?: string): Promise<LocalPrinter[]> {
+    if (!this.cache) {
+      const firstRun = !this.file.exists;
+      try { this.cache = this.file.exists ? JSON.parse(await this.file.text()).printers : []; } catch { this.cache = []; }
+      // Carry over the single printer saved by earlier versions.
+      if (firstRun && seedIp) { this.cache!.push({ id: uuid().slice(0, 8), ip: seedIp, name: 'Centauri Carbon' }); this.save(); }
+    }
+    return this.cache!;
+  }
+
+  save() {
+    const dir = new Directory(Paths.document, 'centauri');
+    if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+    if (!this.file.exists) this.file.create({ intermediates: true });
+    this.file.write(JSON.stringify({ printers: this.cache || [] }));
+  }
+
+  find(id: string) {
+    const p = this.cache?.find((x) => x.id === id);
+    if (!p) throw new ApiError('printer not found', 404);
+    return p;
+  }
+
+  async add(input: PrinterInput) {
+    const list = await this.list();
+    if (input.brand && input.brand !== 'elegoo') throw new ApiError('Bambu Lab printers need the bridge. Switch to Anywhere mode in Settings to add one.', 400);
+    const ip = clean(input.ip, 64);
+    if (!ip) throw new ApiError("The printer's IP address is required", 400);
+    const existing = list.find((x) => x.ip === ip);
+    if (existing) return existing;
+    const p = { id: uuid().slice(0, 8), ip, name: clean(input.name, 60) || 'Centauri Carbon' };
+    list.push(p);
+    this.save();
+    return p;
+  }
+
+  async update(id: string, input: PrinterInput) {
+    await this.list();
+    const p = this.find(id);
+    if (input.name) p.name = clean(input.name, 60) || p.name;
+    if (input.ip) p.ip = clean(input.ip, 64) || p.ip;
+    this.save();
+    return p;
+  }
+
+  async remove(id: string) {
+    this.cache = (await this.list()).filter((x) => x.id !== id);
+    this.save();
+  }
+}
+const localPrinters = new LocalPrinters();
+
 let _store: LocalProjects | null = null;
 const lazyStore = () => (_store ??= new LocalProjects());
 const store = new Proxy({} as LocalProjects, { get: (_t, k) => (lazyStore() as any)[k].bind(lazyStore()) });
 
-export function localClient(ip: string): Client {
+function info(p: LocalPrinter): PrinterInfo {
+  return { id: p.id, brand: 'elegoo', name: p.name, model: 'Centauri Carbon', ip: p.ip, serial: null, hasAccessCode: false, capabilities: ELEGOO_CAPS };
+}
+
+function directClient(p: LocalPrinter): PrinterClient & { current: () => ReturnType<typeof normalize> } {
+  const ip = p.ip;
   const printer = printerFor(ip);
   const current = () => normalize({ status: printer.status, attributes: printer.attributes, connected: printer.connected, printerIp: ip, lastSeen: printer.lastSeen });
 
@@ -205,17 +296,9 @@ export function localClient(ip: string): Client {
   };
 
   return {
-    kind: 'local',
-    base: `http://${ip}`,
-    health: async () => ({ ok: true, printerConnected: printer.connected }),
+    id: p.id,
+    current,
     status: async () => current(),
-    live: (onStatus, onLive) => {
-      printer.acquire();
-      onStatus(current());
-      onLive(printer.connected);
-      const off = printer.onChange(() => { onStatus(current()); onLive(printer.connected); });
-      return { close: () => { off(); printer.release(); }, wake: () => printer.reconnectNow() };
-    },
     pause: () => withPrinter(() => printer.command(CMD.PAUSE)),
     resume: () => withPrinter(() => printer.command(CMD.RESUME)),
     stop: () => withPrinter(() => printer.command(CMD.STOP)),
@@ -229,6 +312,78 @@ export function localClient(ip: string): Client {
         .sort((x: any, y: any) => (y.endedAt || y.startedAt || 0) - (x.endedAt || x.startedAt || 0));
     }),
     startPrint: (filename: string) => withPrinter(() => printer.command(CMD.START_PRINT, { Filename: filename, StartLayer: 0 })),
+    cameraSource: async (): Promise<WebSource> => {
+      const url = await withPrinter(() => printer.cameraUrl());
+      return { html: cameraHtml(url), baseUrl: `http://${ip}/` };
+    },
+  };
+}
+
+export function localClient(seedIp: string): Client {
+  const entry = (p: LocalPrinter): PrinterEntry => ({ ...info(p), status: directClient(p).current() });
+
+  return {
+    kind: 'local',
+    base: 'local',
+    brands: ['elegoo'],
+    health: async () => {
+      const list = await localPrinters.list(seedIp);
+      return { ok: true, printerConnected: list.some((p) => printerFor(p.ip).connected) };
+    },
+    printers: async () => (await localPrinters.list(seedIp)).map(entry),
+    printer: (id) => {
+      // The list may not be loaded yet when a screen opens; load it first.
+      const get = async () => { await localPrinters.list(seedIp); return directClient(localPrinters.find(id)); };
+      return {
+        id,
+        status: async () => (await get()).status(),
+        pause: async () => (await get()).pause(),
+        resume: async () => (await get()).resume(),
+        stop: async () => (await get()).stop(),
+        setLight: async (on) => (await get()).setLight(on),
+        files: async () => (await get()).files(),
+        startPrint: async (f) => (await get()).startPrint(f),
+        history: async () => (await get()).history(),
+        cameraSource: async (m) => (await get()).cameraSource(m),
+      };
+    },
+    livePrinters: (onStatus, onLive) => {
+      let closed = false;
+      const offs: (() => void)[] = [];
+      const held: string[] = [];
+      localPrinters.list(seedIp).then((list) => {
+        if (closed) return;
+        for (const p of list) {
+          const printer = printerFor(p.ip);
+          const c = directClient(p);
+          printer.acquire();
+          held.push(p.ip);
+          onStatus(p.id, c.current());
+          offs.push(printer.onChange(() => {
+            onStatus(p.id, c.current());
+            onLive(list.some((x) => printerFor(x.ip).connected));
+          }));
+        }
+        onLive(list.some((x) => printerFor(x.ip).connected));
+      });
+      return {
+        close: () => { closed = true; offs.forEach((f) => f()); held.forEach((ip) => printerFor(ip).release()); },
+        wake: () => held.forEach((ip) => printerFor(ip).reconnectNow()),
+      };
+    },
+    addPrinter: async (input) => {
+      const hit = input.ip ? await probePrinter(clean(input.ip, 64)) : null;
+      if (!hit) throw new ApiError(`No printer answered at ${input.ip}. Check the address on the printer's network screen.`, 400);
+      return entry(await localPrinters.add({ ...input, name: input.name || hit.name }));
+    },
+    updatePrinter: async (id, input) => entry(await localPrinters.update(id, input)),
+    removePrinter: (id) => localPrinters.remove(id),
+    discoverPrinters: async (onProgress) => {
+      const phoneIp = await Network.getIpAddressAsync();
+      const known = new Set((await localPrinters.list(seedIp)).map((p) => p.ip));
+      const hits = await scanSubnet(phoneIp, (d, total) => onProgress?.(d / total));
+      return hits.map((h) => ({ brand: 'elegoo' as const, ip: h.ip, name: h.name, model: 'Centauri Carbon', serial: '', added: known.has(h.ip) }));
+    },
 
     projects: () => store.list(),
     project: (id) => store.get(id),
@@ -241,20 +396,19 @@ export function localClient(ip: string): Client {
     },
     updateModel: (projectId, modelId, patch) => store.updateModel(projectId, modelId, patch),
     deleteModel: (projectId, modelId) => store.removeModel(projectId, modelId),
-    logPrint: (projectId) => {
-      const s = current();
-      return store.logPrint(projectId, { filename: s.job.filename || 'Unknown file', state: s.stateLabel, progress: s.job.progress });
+    logPrint: async (projectId, printerId) => {
+      const list = await localPrinters.list(seedIp);
+      const p = list.find((x) => x.id === printerId) || list[0];
+      const s = p ? directClient(p).current() : null;
+      return store.logPrint(projectId, { filename: s?.job.filename || 'Unknown file', state: s?.stateLabel || 'Unknown', progress: s?.job.progress ?? null, printerName: p?.name || null });
     },
+    addLink: (projectId, url) => store.addLink(projectId, url),
+    removeLink: (projectId, linkId) => store.removeLink(projectId, linkId),
     uploadModel: async (projectId, file, onProgress) => {
       onProgress?.(0.3);
       const project = await store.addModel(projectId, file);
       onProgress?.(1);
       return { project };
-    },
-
-    cameraSource: async (): Promise<WebSource> => {
-      const url = await withPrinter(() => printer.cameraUrl());
-      return { html: cameraHtml(url), baseUrl: `http://${ip}/` };
     },
     viewerSource: async (modelId, theme, init): Promise<WebSource> => {
       const b64 = await store.modelBase64(modelId);

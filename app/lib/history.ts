@@ -1,8 +1,8 @@
-import type { Client, HistoryItem } from './api';
+import type { HistoryItem, PrinterClient } from './api';
 import { confirm, notify } from './confirm';
 
 // Starts a past job again, if its file is still stored on the printer.
-export async function printAgain(api: Client, item: HistoryItem): Promise<boolean> {
+export async function printAgain(api: PrinterClient, item: HistoryItem): Promise<boolean> {
   let files: { name: string }[];
   try {
     files = (await api.files()).files;

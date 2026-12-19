@@ -6,11 +6,11 @@ import { fileURLToPath } from 'node:url';
 import Busboy from 'busboy';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
-import { SdcpPrinter, CMD, discover } from './sdcp.js';
-import { normalize, normalizeHistory } from './status.js';
-import { CameraRelay } from './camera.js';
+import { discover } from './sdcp.js';
 import { ProjectStore } from './store.js';
 import { stlBounds } from './stl.js';
+import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
+import { fetchPreview } from './links.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -20,48 +20,42 @@ const log = {
   warn: (...a) => console.warn(new Date().toISOString(), ...a),
 };
 
-// ---------------------------------------------------------------- printer
-let printerIp = config.printerIp;
-const printer = new SdcpPrinter({ ip: printerIp, log });
+// ---------------------------------------------------------------- printers
+const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 
-async function findPrinter() {
-  if (printerIp) return printer.start();
-  log.info('[printer] PRINTER_IP not set, searching the network...');
-  for (;;) {
-    const found = await discover();
+// First start: use PRINTER_IP, or look for an Elegoo printer on the network.
+// More printers (including Bambu Lab) are added from the app.
+async function firstRun() {
+  registry.startAll();
+  if (registry.list.length) return;
+  if (config.printerIp) {
+    registry.add({ brand: 'elegoo', ip: config.printerIp, cameraUrl: config.cameraUrl, name: 'Centauri Carbon' });
+    return;
+  }
+  log.info('[printer] no printers saved yet, searching the network (or add one in the app)...');
+  while (!registry.list.length) {
+    const found = await discover().catch(() => []);
+    if (registry.list.length) return;
     if (found.length) {
-      printerIp = found[0].ip;
-      printer.ip = printerIp;
-      log.info(`[printer] found ${found[0].name || 'printer'} at ${printerIp}`);
-      return printer.start();
+      log.info(`[printer] found ${found[0].name || 'printer'} at ${found[0].ip}`);
+      registry.add({ brand: 'elegoo', ip: found[0].ip, name: found[0].name || 'Centauri Carbon' });
+      return;
     }
-    log.warn('[printer] no printer answered discovery; retrying in 15s (set PRINTER_IP to skip this)');
     await new Promise((r) => setTimeout(r, 15_000));
   }
 }
 
-function currentStatus() {
-  return normalize({
-    status: printer.status,
-    attributes: printer.attributes,
-    connected: printer.connected,
-    printerIp,
-    lastSeen: printer.lastSeen,
-  });
+function printerOr404(id) {
+  const p = registry.get(id);
+  const d = registry.driver(id);
+  if (!p || !d) throw Object.assign(new Error('printer not found'), { status: 404 });
+  return { p, d };
 }
 
-const camera = new CameraRelay({
-  log,
-  resolveUrl: async () => {
-    if (config.cameraUrl) return config.cameraUrl;
-    if (!printer.videoUrl && printer.connected) {
-      try { await printer.enableVideo(); } catch (e) { log.warn(`[camera] enable video: ${e.message}`); }
-    }
-    // The Centauri Carbon serves MJPEG on port 3031 at /video.
-    return printer.videoUrl || (printerIp ? `http://${printerIp}:3031/video` : null);
-  },
-});
+function printerSummary(p) {
+  return { ...publicPrinter(p), status: registry.status(p.id) };
+}
 
 // ---------------------------------------------------------------- auth
 const failures = new Map(); // ip -> { count, until }
@@ -134,79 +128,40 @@ function safeJoin(root, rel) {
   return p.startsWith(root + path.sep) || p === root ? p : null;
 }
 
-async function printerCmd(cmd, data) {
-  if (!printer.connected) throw Object.assign(new Error('Printer is offline'), { status: 503 });
-  const r = await printer.request(cmd, data);
-  if (r && r.Ack != null && r.Ack !== 0) throw Object.assign(new Error(`Printer refused the command (code ${r.Ack})`), { status: 409 });
-  return r;
-}
-
 // ---------------------------------------------------------------- routes
 async function handleApi(req, res, url) {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // drop "api"
   const [a, b, c, d] = parts;
   const m = req.method;
 
-  if (a === 'status' && m === 'GET') return send(res, 200, currentStatus());
+  // Older apps talk to a single printer: map those routes to the first one.
+  if (['status', 'print', 'light', 'files', 'history', 'camera'].includes(a)) {
+    const first = registry.first();
+    if (!first) return send(res, 503, { error: 'No printer added yet' });
+    return printerRoute(req, res, url, first.id, parts);
+  }
 
-  if (a === 'print' && m === 'POST') {
-    if (b === 'pause') return send(res, 200, await printerCmd(CMD.PAUSE, {}));
-    if (b === 'resume') return send(res, 200, await printerCmd(CMD.RESUME, {}));
-    if (b === 'stop') return send(res, 200, await printerCmd(CMD.STOP, {}));
-    if (b === 'start') {
-      const { filename } = await readJson(req);
-      if (!filename) return send(res, 400, { error: 'filename is required' });
-      return send(res, 200, await printerCmd(CMD.START_PRINT, { Filename: filename, StartLayer: 0 }));
+  if (a === 'printers') {
+    if (!b && m === 'GET') return send(res, 200, { printers: registry.list.map(printerSummary), brands: BRANDS });
+    if (!b && m === 'POST') return send(res, 201, printerSummary(registry.add(await readJson(req))));
+    if (b === 'discover' && m === 'GET') {
+      const known = new Set(registry.list.map((p) => p.ip));
+      return send(res, 200, { found: (await discoverAll()).map((f) => ({ ...f, added: known.has(f.ip) })) });
     }
-  }
-
-  if (a === 'light' && m === 'POST') {
-    const { on } = await readJson(req);
-    if (!printer.connected) return send(res, 503, { error: 'Printer is offline' });
-    await printer.setLight(!!on);
-    printer.request(CMD.STATUS).catch(() => {});
-    return send(res, 200, { ok: true });
-  }
-
-  if (a === 'files' && m === 'GET') {
-    const r = await printerCmd(CMD.LIST_FILES, { Url: url.searchParams.get('path') || '/local/' });
-    return send(res, 200, { files: r.FileList || [] });
-  }
-
-  if (a === 'history' && !b && m === 'GET') {
-    const ids = (await printerCmd(CMD.HISTORY, {})).HistoryData || [];
-    if (!ids.length) return send(res, 200, { items: [] });
-    const detail = await printerCmd(CMD.HISTORY_DETAIL, { Id: ids.slice(-30) });
-    const items = (detail.HistoryDetailList || [])
-      .map((t) => normalizeHistory(t, (u) => `/api/history/thumb?url=${encodeURIComponent(u)}`))
-      .sort((x, y) => (y.endedAt || y.startedAt || 0) - (x.endedAt || x.startedAt || 0));
-    return send(res, 200, { items });
-  }
-
-  // Thumbnails live on the printer; only ever fetch from the printer itself.
-  if (a === 'history' && b === 'thumb' && m === 'GET') {
-    let target;
-    try { target = new URL(url.searchParams.get('url') || ''); } catch { return send(res, 400, 'bad url'); }
-    if (target.protocol !== 'http:' || target.hostname !== printerIp) return send(res, 400, 'not a printer image');
-    return new Promise((resolve) => {
-      const up = http.get(target, { timeout: 8000 }, (r) => {
-        if (r.statusCode !== 200) { r.resume(); send(res, 404, 'not found'); return resolve(); }
-        res.writeHead(200, { 'Content-Type': r.headers['content-type'] || 'image/png', 'Cache-Control': 'private, max-age=86400', ...cors });
-        r.pipe(res);
-        r.on('end', resolve);
-      });
-      up.on('timeout', () => up.destroy(new Error('timeout')));
-      up.on('error', () => { if (!res.headersSent) send(res, 502, 'printer image unavailable'); resolve(); });
-    });
-  }
-
-  if (a === 'camera') {
-    if (b === 'snapshot') {
-      const frame = await camera.snapshot();
-      return send(res, 200, frame, { 'Content-Type': 'image/jpeg' });
+    if (b === 'order' && m === 'POST') {
+      const { ids } = await readJson(req);
+      if (Array.isArray(ids)) ids.forEach((id, i) => registry.move(id, i));
+      return send(res, 200, { printers: registry.list.map(printerSummary) });
     }
-    if (b === 'stream') return camera.stream(req, res);
+    const p = b && registry.get(b);
+    if (!p) return send(res, 404, { error: 'printer not found' });
+    if (!c && m === 'GET') return send(res, 200, printerSummary(p));
+    if (!c && m === 'PATCH') return send(res, 200, printerSummary(registry.update(b, await readJson(req))));
+    if (!c && m === 'DELETE') { registry.remove(b); return send(res, 200, { ok: true }); }
+    return printerRoute(req, res, url, b, parts.slice(2));
   }
+
+  if (a === 'links' && b === 'preview' && m === 'GET') return send(res, 200, await fetchPreview(url.searchParams.get('url')));
 
   if (a === 'projects') {
     if (!b && m === 'GET') return send(res, 200, { projects: store.list() });
@@ -222,10 +177,28 @@ async function handleApi(req, res, url) {
       return model ? send(res, 200, { model, project: store.get(b) }) : send(res, 404, { error: 'model not found' });
     }
     if (c === 'models' && d && m === 'DELETE') return send(res, store.removeModel(b, d) ? 200 : 404, { ok: true });
-    if (c === 'prints' && m === 'POST') {
-      const s = currentStatus();
+    if (c === 'links' && !d && m === 'POST') {
       const body = await readJson(req);
-      return send(res, 200, store.logPrint(b, { filename: body.filename || s.job.filename || 'Unknown file', state: s.stateLabel, progress: s.job.progress }));
+      const preview = await fetchPreview(body.url);
+      const link = store.addLink(b, { ...preview, title: body.title || preview.title });
+      return send(res, 201, { link, project: store.get(b) });
+    }
+    if (c === 'links' && d && m === 'PATCH') {
+      const link = store.updateLink(b, d, await readJson(req));
+      return link ? send(res, 200, { link, project: store.get(b) }) : send(res, 404, { error: 'link not found' });
+    }
+    if (c === 'links' && d && m === 'DELETE') return send(res, store.removeLink(b, d) ? 200 : 404, { ok: true, project: store.get(b) });
+    if (c === 'prints' && m === 'POST') {
+      const body = await readJson(req);
+      const printer = registry.get(body.printerId) || registry.first();
+      const s = printer ? registry.status(printer.id) : null;
+      return send(res, 200, store.logPrint(b, {
+        filename: body.filename || s?.job.filename || 'Unknown file',
+        state: s?.stateLabel || 'Unknown',
+        progress: s?.job.progress ?? null,
+        printerId: printer?.id || null,
+        printerName: printer?.name || null,
+      }));
     }
   }
 
@@ -238,6 +211,65 @@ async function handleApi(req, res, url) {
     const found = store.findModel(b);
     if (!found) return send(res, 404, 'not found');
     return serveFile(res, store.modelPath(b), 'private, max-age=86400');
+  }
+
+  return send(res, 404, { error: 'not found' });
+}
+
+// Routes for one printer: /api/printers/:id/<rest>
+async function printerRoute(req, res, url, id, rest) {
+  const { p, d } = printerOr404(id);
+  const [a, b] = rest;
+  const m = req.method;
+
+  if (a === 'status' && m === 'GET') return send(res, 200, registry.status(id));
+
+  if (a === 'print' && m === 'POST') {
+    if (b === 'pause') return send(res, 200, (await d.pause()) || { ok: true });
+    if (b === 'resume') return send(res, 200, (await d.resume()) || { ok: true });
+    if (b === 'stop') return send(res, 200, (await d.stopPrint()) || { ok: true });
+    if (b === 'start') {
+      const { filename } = await readJson(req);
+      if (!filename) return send(res, 400, { error: 'filename is required' });
+      return send(res, 200, (await d.startPrint(filename)) || { ok: true });
+    }
+  }
+
+  if (a === 'light' && m === 'POST') {
+    const { on } = await readJson(req);
+    await d.setLight(!!on);
+    return send(res, 200, { ok: true });
+  }
+
+  if (a === 'files' && m === 'GET') return send(res, 200, { files: await d.files(url.searchParams.get('path') || '/local/') });
+
+  if (a === 'history' && !b && m === 'GET') {
+    const thumbBase = `/api/printers/${p.id}/history/thumb`;
+    const items = (await d.history((u) => `${thumbBase}?url=${encodeURIComponent(u)}`))
+      .sort((x, y) => (y.endedAt || y.startedAt || 0) - (x.endedAt || x.startedAt || 0));
+    return send(res, 200, { items });
+  }
+
+  // Thumbnails live on the printer; only ever fetch from the printer itself.
+  if (a === 'history' && b === 'thumb' && m === 'GET') {
+    let target;
+    try { target = new URL(url.searchParams.get('url') || ''); } catch { return send(res, 400, 'bad url'); }
+    if (!d.allowsImage(target)) return send(res, 400, 'not a printer image');
+    return new Promise((resolve) => {
+      const up = http.get(target, { timeout: 8000 }, (r) => {
+        if (r.statusCode !== 200) { r.resume(); send(res, 404, 'not found'); return resolve(); }
+        res.writeHead(200, { 'Content-Type': r.headers['content-type'] || 'image/png', 'Cache-Control': 'private, max-age=86400', ...cors });
+        r.pipe(res);
+        r.on('end', resolve);
+      });
+      up.on('timeout', () => up.destroy(new Error('timeout')));
+      up.on('error', () => { if (!res.headersSent) send(res, 502, 'printer image unavailable'); resolve(); });
+    });
+  }
+
+  if (a === 'camera') {
+    if (b === 'snapshot') return send(res, 200, await d.camera.snapshot(), { 'Content-Type': 'image/jpeg' });
+    if (b === 'stream') return d.camera.stream(req, res);
   }
 
   return send(res, 404, { error: 'not found' });
@@ -289,7 +321,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.0.0', printerConnected: printer.connected });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.3.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pages loaded inside the app (camera, 3D viewer) and three.js itself.
@@ -331,7 +363,9 @@ server.on('upgrade', (req, socket, head) => {
     return socket.destroy();
   }
   wss.handleUpgrade(req, socket, head, (ws) => {
-    ws.send(JSON.stringify({ type: 'status', data: currentStatus() }));
+    const first = registry.first();
+    if (first) ws.send(JSON.stringify({ type: 'status', data: registry.status(first.id) }));
+    ws.send(JSON.stringify({ type: 'printers', data: registry.statuses() }));
     ws.isAlive = true;
     ws.on('pong', () => { ws.isAlive = true; });
   });
@@ -343,12 +377,13 @@ function broadcast() {
   if (pushTimer) return;
   pushTimer = setTimeout(() => {
     pushTimer = null;
-    const msg = JSON.stringify({ type: 'status', data: currentStatus() });
-    for (const ws of wss.clients) if (ws.readyState === 1) ws.send(msg);
+    const first = registry.first();
+    const msgs = [JSON.stringify({ type: 'printers', data: registry.statuses() })];
+    if (first) msgs.unshift(JSON.stringify({ type: 'status', data: registry.status(first.id) }));
+    for (const ws of wss.clients) if (ws.readyState === 1) for (const msg of msgs) ws.send(msg);
   }, 500);
 }
-printer.on('status', broadcast);
-printer.on('connection', broadcast);
+registry.on('status', broadcast);
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
@@ -361,7 +396,7 @@ server.listen(config.port, config.host, () => {
   log.info(`Centauri Anywhere bridge listening on http://${config.host}:${config.port}`);
   log.info(`Access token: ${config.token}`);
   log.info(`Data folder: ${config.dataDir}`);
-  findPrinter();
+  firstRun();
 });
 
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { printer.stop(); camera.teardown(); server.close(); process.exit(0); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { registry.stopAll(); server.close(); process.exit(0); });

@@ -25,7 +25,7 @@ export default function TabLayout() {
       }}>
       <Tabs.Screen
         name="index"
-        options={{ title: 'Printer', tabBarIcon: ({ color }) => <Icon name="printer" size={24} color={color as string} /> }}
+        options={{ title: 'Printers', tabBarIcon: ({ color }) => <Icon name="printer" size={24} color={color as string} /> }}
       />
       <Tabs.Screen
         name="projects"
