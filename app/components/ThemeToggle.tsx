@@ -18,6 +18,7 @@ import Animated, {
 import { scheduleOnRN } from 'react-native-worklets';
 
 import { tick } from '@/components/motion';
+import { useThemeReveal } from '@/components/ThemeReveal';
 import { useColorScheme } from '@/components/useColorScheme';
 import palette from '@/constants/Colors';
 import { useSettings } from '@/lib/settings';
@@ -30,61 +31,26 @@ const Ctx = createContext<Transition>({ run: () => {}, target: null });
 export function ThemeTransitionProvider({ children }: { children: ReactNode }) {
   const { setAppearance } = useSettings();
   const [target, setTarget] = useState<Scheme | null>(null);
-  const [overlay, setOverlay] = useState<{ color: string; x: number; y: number; r: number; rect: Rect } | null>(null);
-  const scale = useSharedValue(0);
-  const opacity = useSharedValue(0);
+  const targetRef = useRef<Scheme | null>(null);
   const busy = useRef(false);
 
-  const finish = useCallback(() => { setOverlay(null); setTarget(null); busy.current = false; }, []);
-  const apply = useCallback((to: Scheme) => { setAppearance(to); }, [setAppearance]);
+  const apply = useCallback(() => { if (targetRef.current) setAppearance(targetRef.current); }, [setAppearance]);
+  const done = useCallback(() => { targetRef.current = null; setTarget(null); busy.current = false; }, []);
+  const { start, overlay } = useThemeReveal(apply, done);
 
   const run = useCallback((to: Scheme, rect: Rect) => {
-    const origin = { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
     if (busy.current) return;
     busy.current = true;
-    setTarget(to);
-    const { width, height } = Dimensions.get('window');
-    // Radius that reaches the farthest corner from the switch.
-    const r = Math.hypot(Math.max(origin.x, width - origin.x), Math.max(origin.y, height - origin.y)) + 20;
-    setOverlay({ color: palette[to].background, x: origin.x, y: origin.y, r, rect });
-    scale.value = 0;
-    opacity.value = 1;
-    scale.value = withTiming(1, { duration: 520, easing: Easing.bezier(0.65, 0, 0.35, 1) }, (done) => {
-      if (!done) return;
-      scheduleOnRN(apply, to);
-      // Give the screens a frame to repaint in the new colors, then lift the veil.
-      opacity.value = withDelay(90, withTiming(0, { duration: 380, easing: Easing.out(Easing.quad) }, (ok) => { if (ok) scheduleOnRN(finish); }));
-    });
-  }, [apply, finish, opacity, scale]);
-
-  const circle = useAnimatedStyle(() => ({ opacity: opacity.value, transform: [{ scale: scale.value }] }));
+    targetRef.current = to;
+    setTarget(to); // the switch starts its sun-to-moon morph right away
+    start({ x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 });
+  }, [start]);
 
   return (
     <Ctx.Provider value={{ run, target }}>
       <View style={{ flex: 1 }}>
         {children}
-        {overlay ? (
-          <View style={StyleSheet.absoluteFill} pointerEvents="none">
-            <Animated.View
-              style={[
-                {
-                  position: 'absolute',
-                  left: overlay.x - overlay.r,
-                  top: overlay.y - overlay.r,
-                  width: overlay.r * 2,
-                  height: overlay.r * 2,
-                  borderRadius: overlay.r,
-                  backgroundColor: overlay.color,
-                },
-                circle,
-              ]}
-            />
-            {/* A copy of the switch rides on top so its sun-to-moon morph stays visible. */}
-            <View style={{ position: 'absolute', left: overlay.rect.x, top: overlay.rect.y }}>
-              <ToggleArt size={overlay.rect.size} dark={target === 'dark'} startDark={target !== 'dark'} />
-            </View>
-          </View>
-        ) : null}
+        {overlay}
       </View>
     </Ctx.Provider>
   );

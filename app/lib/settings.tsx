@@ -71,9 +71,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     setMode(m);
   }, []);
 
+  // The new look applies at once (the theme reveal relies on that); saving follows.
   const setAppearance = useCallback(async (a: Appearance) => {
-    await saveValue('appearance', a);
     setAppearanceState(a);
+    await saveValue('appearance', a);
   }, []);
 
   const connectLocal = useCallback(async (ip: string) => {
