@@ -2,7 +2,7 @@
 // port 3030), used by local mode. Mirrors bridge/src/sdcp.js.
 export const CMD = {
   STATUS: 0, ATTRIBUTES: 1, START_PRINT: 128, PAUSE: 129, STOP: 130, RESUME: 131,
-  LIST_FILES: 258, VIDEO: 386, CONTROL: 403,
+  LIST_FILES: 258, HISTORY: 320, HISTORY_DETAIL: 321, VIDEO: 386, CONTROL: 403,
 };
 
 type Pending = { resolve: (v: any) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> };

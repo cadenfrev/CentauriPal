@@ -21,6 +21,10 @@ export const icons = {
   upload: { ios: 'square.and.arrow.up', android: 'upload', web: 'upload' },
   chevron: { ios: 'chevron.right', android: 'chevron_right', web: 'chevron_right' },
   camera: { ios: 'video.fill', android: 'videocam', web: 'videocam' },
+  expand: { ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', web: 'open_in_full' },
+  close: { ios: 'xmark', android: 'close', web: 'close' },
+  history: { ios: 'clock.arrow.circlepath', android: 'history', web: 'history' },
+  rotate: { ios: 'rotate.right', android: 'screen_rotation', web: 'screen_rotation' },
 } satisfies Record<string, SymbolName>;
 
 export function Icon({ name, size = 20, color }: { name: keyof typeof icons; size?: number; color?: string }) {

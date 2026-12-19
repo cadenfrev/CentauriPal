@@ -116,3 +116,23 @@ export function normalize({ status, attributes, connected, printerIp, lastSeen, 
     coords: typeof (s.CurrenCoord ?? s.CurrentCoord) === 'string' ? (s.CurrenCoord ?? s.CurrentCoord) : null,
   };
 }
+
+// One finished (or stopped) job from the printer's history list.
+const HISTORY_STATUS = { 1: 'completed', 2: 'failed', 3: 'stopped' };
+export function normalizeHistory(t, thumbUrl = (u) => u) {
+  const begin = num(t.BeginTime);
+  const end = num(t.EndTime);
+  const name = String(t.TaskName || t.Filename || 'Unknown').replace(/^.*\//, '');
+  return {
+    id: String(t.TaskId ?? `${name}-${begin}`),
+    name,
+    startedAt: begin ? begin * 1000 : null,
+    endedAt: end ? end * 1000 : null,
+    durationSec: begin && end && end > begin ? end - begin : null,
+    status: HISTORY_STATUS[num(t.TaskStatus)] || 'other',
+    errorReason: num(t.ErrorStatusReason) || 0,
+    layers: num(t.AlreadyPrintLayer),
+    totalLayers: num(t.TotalLayer),
+    thumbnail: t.Thumbnail ? thumbUrl(t.Thumbnail) : null,
+  };
+}

@@ -1,13 +1,15 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { FadeIn, HoldButton, Pill, PillTabs, Skeleton, Toggle } from '@/components/motion';
+import { HistoryRow } from '@/components/HistoryRow';
+import { FadeIn, HoldButton, Pill, PillTabs, PressScale, Skeleton, Toggle } from '@/components/motion';
 import { BigNumber, Card, Empty, Icon, Label, ScreenHeader } from '@/components/ui';
 import { WebFrame } from '@/components/WebFrame';
 import { hero, heroGradient, useTheme } from '@/constants/Colors';
-import { PrinterStatus, useLiveStatus } from '@/lib/api';
+import { HistoryItem, PrinterStatus, useLiveStatus } from '@/lib/api';
+import { printAgain } from '@/lib/history';
 import { notify } from '@/lib/confirm';
 import { cleanFilename, duration, finishTime } from '@/lib/format';
 import { CameraMode, useSettings } from '@/lib/settings';
@@ -26,6 +28,14 @@ export default function PrinterScreen() {
   const [refreshing, setRefreshing] = useState(false);
   const [cameraKey, setCameraKey] = useState(0);
   const online = !!status?.connected;
+  const [recent, setRecent] = useState<HistoryItem[] | null>(null);
+  const loadRecent = useCallback(async () => {
+    if (!api) return;
+    try { setRecent((await api.history()).slice(0, 3)); } catch { /* printer offline: keep the last list */ }
+  }, [api]);
+  // Refresh the list when the printer comes online and whenever a job ends.
+  const jobState = status?.connected ? status.state : 'offline';
+  useEffect(() => { if (jobState !== 'offline') loadRecent(); }, [jobState, loadRecent]);
   const camera = useWebSource(api && online ? () => api.cameraSource(cameraMode) : null, [api, online, cameraMode, cameraKey]);
 
   if (!api) {
@@ -73,7 +83,7 @@ export default function PrinterScreen() {
           onRefresh={async () => {
             setRefreshing(true);
             setCameraKey((k) => k + 1);
-            await refresh();
+            await Promise.all([refresh(), loadRecent()]);
             setRefreshing(false);
           }}
         />
@@ -108,7 +118,13 @@ export default function PrinterScreen() {
         </View>
         <View style={[styles.camera, { backgroundColor: '#000' }]}>
           {s?.connected ? (
-            <WebFrame key={`${cameraKey}-${cameraMode}`} source={camera} style={StyleSheet.absoluteFill} />
+            <>
+              <WebFrame key={`${cameraKey}-${cameraMode}`} source={camera} style={StyleSheet.absoluteFill} interactive={false} />
+              <Pressable style={StyleSheet.absoluteFill} onPress={() => router.push('/camera')} accessibilityLabel="Open camera fullscreen" />
+              <View style={styles.expand} pointerEvents="none">
+                <Icon name="expand" size={14} color="#fff" />
+              </View>
+            </>
           ) : (
             <View style={[StyleSheet.absoluteFill, styles.center]}>
               <Icon name="camera" size={30} color="#5f6368" />
@@ -126,6 +142,31 @@ export default function PrinterScreen() {
         <Tile label="Chamber" value={s?.temps.chamber} suffix="°" sub={s?.fans.box != null ? `Chamber fan ${s.fans.box}%` : ' '} loading={!s} />
         <Tile label="Elapsed" text={duration(s?.job.elapsedSec)} sub={s?.printSpeedPct != null ? `Speed ${s.printSpeedPct}%` : ' '} loading={!s} />
       </View>
+
+      <Card>
+        <View style={styles.rowBetween}>
+          <Text style={[styles.cardTitle, { color: t.text }]}>Recent prints</Text>
+          <PressScale onPress={() => router.push('/history')}>
+            <Text style={{ color: t.muted, fontSize: 13, fontWeight: '600' }}>See all</Text>
+          </PressScale>
+        </View>
+        {recent == null ? (
+          s?.connected ? (
+            [0, 1].map((i) => (
+              <View key={i} style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
+                <Skeleton w={48} h={48} r={14} />
+                <View style={{ flex: 1, gap: 8 }}><Skeleton w="60%" h={13} /><Skeleton w="40%" h={10} /></View>
+              </View>
+            ))
+          ) : (
+            <Text style={{ color: t.muted, fontSize: 13 }}>Shows up when the printer is online.</Text>
+          )
+        ) : recent.length ? (
+          recent.map((h) => <HistoryRow key={h.id} item={h} compact onPress={() => printAgain(api, h).then((ok) => { if (ok) refresh(); })} />)
+        ) : (
+          <Text style={{ color: t.muted, fontSize: 13 }}>No prints yet.</Text>
+        )}
+      </Card>
 
       <Card>
         <View style={styles.rowBetween}>
@@ -294,5 +335,6 @@ const styles = StyleSheet.create({
   center: { alignItems: 'center', justifyContent: 'center' },
   grid: { flexDirection: 'row', gap: 12 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  expand: { position: 'absolute', right: 10, bottom: 10, width: 30, height: 30, borderRadius: 15, backgroundColor: 'rgba(0,0,0,0.5)', alignItems: 'center', justifyContent: 'center' },
   iconBubble: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
 });

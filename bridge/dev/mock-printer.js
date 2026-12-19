@@ -14,6 +14,19 @@ const ID = 'MOCK0000CENTAURI';
 const TOTAL_LAYERS = 240;
 const TOTAL_SEC = 2 * 3600;
 
+const now = Math.floor(Date.now() / 1000);
+const HISTORY = [
+  ['cable_clip_x8_PETG.gcode', 1, 3 * 3600, 2 * 3600 + 340, 120],
+  ['phone_stand_PLA.gcode', 1, 9 * 3600, 3 * 3600 + 1200, 410],
+  ['gear_test_PLA-CF.gcode', 3, 26 * 3600, 1500, 380],
+  ['benchy_PLA_0.2mm.gcode', 1, 30 * 3600, 2 * 3600, 240],
+  ['vase_spiral_PETG.gcode', 2, 50 * 3600, 4000, 900],
+].map(([name, status, ago, dur, layers], i) => ({
+  TaskId: `mock-hist-${i}`, TaskName: name, TaskStatus: status, BeginTime: now - ago, EndTime: now - ago + dur,
+  AlreadyPrintLayer: status === 1 ? layers : Math.round(layers * 0.4), TotalLayer: layers,
+  Thumbnail: `http://127.0.0.1:3031/thumb/${i}.jpg`, ErrorStatusReason: status === 2 ? 4 : 0,
+}));
+
 const job = { status: 13, layer: 37, elapsed: 1100, paused: false, light: 1 };
 
 function statusMsg() {
@@ -57,6 +70,11 @@ const attributes = {
 };
 
 const server = http.createServer((req, res) => {
+  const thumb = req.url.match(/^\/thumb\/(\d+)\.jpg/);
+  if (thumb) {
+    res.writeHead(200, { 'Content-Type': 'image/jpeg' });
+    return res.end(frames[Number(thumb[1]) % frames.length]);
+  }
   if (req.url.startsWith('/video')) {
     res.writeHead(200, { 'Content-Type': 'multipart/x-mixed-replace; boundary=foo' });
     let i = 0;
@@ -91,7 +109,9 @@ wss.on('connection', (ws) => {
     if (cmd === 128) Object.assign(job, { status: 13, layer: 0, elapsed: 0 });
     if (cmd === 403) job.light = req.Data.Data?.LightStatus?.SecondLight ? 1 : 0;
     if (cmd === 386) data = { Ack: 0, VideoUrl: '127.0.0.1:3031/video' };
-    if (cmd === 258) data = { Ack: 0, FileList: [{ name: '/local/benchy_PLA_0.2mm.gcode', usedSize: 1234567, type: 1 }] };
+    if (cmd === 320) data = { Ack: 0, HistoryData: HISTORY.map((h) => h.TaskId) };
+    if (cmd === 321) data = { Ack: 0, HistoryDetailList: HISTORY.filter((h) => (req.Data.Data?.Id || []).includes(h.TaskId)) };
+    if (cmd === 258) data = { Ack: 0, FileList: [{ name: '/local/benchy_PLA_0.2mm.gcode', usedSize: 1234567, type: 1 }, { name: '/local/phone_stand_PLA.gcode', usedSize: 2234567, type: 1 }] };
     ws.send(JSON.stringify({ Id: req.Id, Data: { Cmd: cmd, Data: data, RequestID: req.Data.RequestID, MainboardID: ID, TimeStamp: Math.floor(Date.now() / 1000) }, Topic: `sdcp/response/${ID}` }));
     if (cmd >= 128) ws.send(JSON.stringify(statusMsg()));
   });

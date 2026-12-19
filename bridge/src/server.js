@@ -7,7 +7,7 @@ import Busboy from 'busboy';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { SdcpPrinter, CMD, discover } from './sdcp.js';
-import { normalize } from './status.js';
+import { normalize, normalizeHistory } from './status.js';
 import { CameraRelay } from './camera.js';
 import { ProjectStore } from './store.js';
 import { stlBounds } from './stl.js';
@@ -173,11 +173,31 @@ async function handleApi(req, res, url) {
     return send(res, 200, { files: r.FileList || [] });
   }
 
-  if (a === 'history' && m === 'GET') {
+  if (a === 'history' && !b && m === 'GET') {
     const ids = (await printerCmd(CMD.HISTORY, {})).HistoryData || [];
-    if (!ids.length) return send(res, 200, { tasks: [] });
-    const detail = await printerCmd(CMD.HISTORY_DETAIL, { Id: ids.slice(-20) });
-    return send(res, 200, { tasks: (detail.HistoryDetailList || []).reverse() });
+    if (!ids.length) return send(res, 200, { items: [] });
+    const detail = await printerCmd(CMD.HISTORY_DETAIL, { Id: ids.slice(-30) });
+    const items = (detail.HistoryDetailList || [])
+      .map((t) => normalizeHistory(t, (u) => `/api/history/thumb?url=${encodeURIComponent(u)}`))
+      .sort((x, y) => (y.endedAt || y.startedAt || 0) - (x.endedAt || x.startedAt || 0));
+    return send(res, 200, { items });
+  }
+
+  // Thumbnails live on the printer; only ever fetch from the printer itself.
+  if (a === 'history' && b === 'thumb' && m === 'GET') {
+    let target;
+    try { target = new URL(url.searchParams.get('url') || ''); } catch { return send(res, 400, 'bad url'); }
+    if (target.protocol !== 'http:' || target.hostname !== printerIp) return send(res, 400, 'not a printer image');
+    return new Promise((resolve) => {
+      const up = http.get(target, { timeout: 8000 }, (r) => {
+        if (r.statusCode !== 200) { r.resume(); send(res, 404, 'not found'); return resolve(); }
+        res.writeHead(200, { 'Content-Type': r.headers['content-type'] || 'image/png', 'Cache-Control': 'private, max-age=86400', ...cors });
+        r.pipe(res);
+        r.on('end', resolve);
+      });
+      up.on('timeout', () => up.destroy(new Error('timeout')));
+      up.on('error', () => { if (!res.headersSent) send(res, 502, 'printer image unavailable'); resolve(); });
+    });
   }
 
   if (a === 'camera') {

@@ -68,6 +68,19 @@ export type Project = {
   updatedAt: string;
 };
 
+export type HistoryItem = {
+  id: string;
+  name: string;
+  startedAt: number | null;
+  endedAt: number | null;
+  durationSec: number | null;
+  status: 'completed' | 'failed' | 'stopped' | 'other';
+  errorReason: number;
+  layers: number | null;
+  totalLayers: number | null;
+  thumbnail: string | null;
+};
+
 export type Connection = { url: string; token: string };
 
 export class ApiError extends Error {
@@ -99,6 +112,7 @@ export type Client = {
   setLight: (on: boolean) => Promise<unknown>;
   files: () => Promise<{ files: { name: string; usedSize?: number }[] }>;
   startPrint: (filename: string) => Promise<unknown>;
+  history: () => Promise<HistoryItem[]>;
   projects: () => Promise<Project[]>;
   project: (id: string) => Promise<Project>;
   createProject: (p: { name: string; notes?: string; status?: ProjectStatus }) => Promise<Project>;
@@ -201,6 +215,10 @@ export function client(conn: Connection): Client {
     resume: () => call('/api/print/resume', json('POST', {})),
     stop: () => call('/api/print/stop', json('POST', {})),
     setLight: (on: boolean) => call('/api/light', json('POST', { on })),
+    history: async () => {
+      const r = await call<{ items: HistoryItem[] }>('/api/history');
+      return r.items.map((h) => ({ ...h, thumbnail: h.thumbnail ? `${base}${h.thumbnail}&${tokenQ}` : null }));
+    },
     files: () => call<{ files: { name: string; usedSize?: number }[] }>('/api/files'),
     startPrint: (filename: string) => call('/api/print/start', json('POST', { filename })),
 

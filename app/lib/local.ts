@@ -6,7 +6,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import type { Client, Model, ModelSettings, Project, ProjectStatus, WebSource } from './api';
 import { ApiError } from './api';
 import { CMD, printerFor } from './sdcp';
-import { normalize } from './status';
+import { normalize, normalizeHistory } from './status';
 import { localViewerHtml } from './viewerHtml';
 
 const STATUSES: ProjectStatus[] = ['active', 'later', 'done'];
@@ -221,6 +221,13 @@ export function localClient(ip: string): Client {
     stop: () => withPrinter(() => printer.command(CMD.STOP)),
     setLight: (on: boolean) => withPrinter(() => printer.request(CMD.CONTROL, { LightStatus: { SecondLight: on ? 1 : 0, RgbLight: [0, 0, 0] } })),
     files: () => withPrinter(async () => ({ files: (await printer.command(CMD.LIST_FILES, { Url: '/local/' })).FileList || [] })),
+    history: () => withPrinter(async () => {
+      const ids: string[] = (await printer.command(CMD.HISTORY)).HistoryData || [];
+      if (!ids.length) return [];
+      const detail = await printer.command(CMD.HISTORY_DETAIL, { Id: ids.slice(-30) });
+      return (detail.HistoryDetailList || []).map(normalizeHistory)
+        .sort((x: any, y: any) => (y.endedAt || y.startedAt || 0) - (x.endedAt || x.startedAt || 0));
+    }),
     startPrint: (filename: string) => withPrinter(() => printer.command(CMD.START_PRINT, { Filename: filename, StartLayer: 0 })),
 
     projects: () => store.list(),

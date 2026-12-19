@@ -129,7 +129,8 @@ In the app, open **Settings**, enter the bridge address and token, and tap **Tes
 
 ## What's in the app
 
-- **Printer**: live state, progress with layer count, time left and a finish time, camera (live or a data saver mode with a still every 2 s), nozzle, bed and chamber temperatures, chamber light, pause and resume, and hold-to-stop (press and hold so a stray tap can't cancel a print).
+- **Printer**: live state, progress with layer count, time left and a finish time, camera (live or a data saver mode with a still every 2 s; tap it for fullscreen, and rotate to landscape), nozzle, bed and chamber temperatures, chamber light, pause and resume, and hold-to-stop (press and hold so a stray tap can't cancel a print).
+- **Recent prints**: the printer's own history with a picture of each print, when it ran, how long it took and whether it finished, failed or was stopped. Tap one to print it again if the file is still on the printer.
 - **Projects**: Active, Saved for later and Done. Each has STL models, notes that save themselves, and a log of prints you add from the printer's current job.
 - **Each STL**: a 3D preview you can rotate and zoom, plus print settings that are saved with it: scale (with the printed size and a check against the 256 mm build volume), material, filament color (the preview takes that color), layer height, infill, supports, copies and notes. Changes save automatically and show up on every phone.
 - **Settings**: Home Wi-Fi or Anywhere mode, printer search, bridge address, token (stored in the iOS Keychain or Android Keystore), appearance (System, Light or Dark), camera mode.
@@ -171,6 +172,7 @@ cd app && npm run build:web
 | `POST /api/light` `{ "on": true }` | Chamber light |
 | `GET /api/camera/stream` · `snapshot` | MJPEG stream or one JPEG |
 | `GET /api/files` · `POST /api/print/start` | Files on the printer, start a file |
+| `GET /api/history` · `GET /api/history/thumb?url=` | Recent prints, and their pictures from the printer |
 | `GET/POST /api/projects`, `GET/PATCH/DELETE /api/projects/:id` | Projects |
 | `POST /api/projects/:id/models` (multipart) · `DELETE …/models/:modelId` | STL files |
 | `PATCH /api/projects/:id/models/:modelId` `{ "settings": { "scalePct": 150 } }` | Save print settings for an STL |

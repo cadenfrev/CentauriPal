@@ -44,3 +44,12 @@ test('STL bounds for binary files', async () => {
   fs.writeFileSync(f, buf);
   assert.deepEqual(stlBounds(f), { x: 20, y: 30, z: 12.5 });
 });
+
+test('history entries are normalized', async () => {
+  const { normalizeHistory } = await import('../src/status.js');
+  const h = normalizeHistory({ TaskId: 't1', TaskName: '/local/a.gcode', TaskStatus: 3, BeginTime: 1000, EndTime: 1600, Thumbnail: 'http://p/x.png' }, (u) => `T:${u}`);
+  assert.equal(h.name, 'a.gcode');
+  assert.equal(h.status, 'stopped');
+  assert.equal(h.durationSec, 600);
+  assert.equal(h.thumbnail, 'T:http://p/x.png');
+});
