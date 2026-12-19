@@ -12,6 +12,8 @@ import { stlBounds } from './stl.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
+import { Slicer } from './slicer.js';
+import { Watcher } from './watch.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -25,6 +27,10 @@ const log = {
 const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
+const slicer = new Slicer({ dataDir: config.dataDir });
+const watcher = new Watcher({ dataDir: config.dataDir, registry, log });
+watcher.sliceFor = (printerId) => sliceFor(printerId);
+if (slicer.orca) log.info?.(`[slicer] using OrcaSlicer at ${slicer.orca.bin}`); else log.info?.('[slicer] OrcaSlicer not found; slicing is off');
 
 // First start: use PRINTER_IP, or look for an Elegoo printer on the network.
 // More printers (including Bambu Lab) are added from the app.
@@ -227,6 +233,56 @@ async function handleApi(req, res, url) {
     return found ? send(res, 200, { model: found.model, projectId: found.project.id }) : send(res, 404, { error: 'model not found' });
   }
 
+  if (a === 'slicer' && !b && m === 'GET') return send(res, 200, slicer.available());
+
+  if (a === 'alerts') {
+    if (!b && m === 'GET') return send(res, 200, watcher.snapshot());
+    if (!b && m === 'DELETE') { watcher.clear(); return send(res, 200, watcher.snapshot()); }
+    if (b === 'settings' && m === 'PATCH') return send(res, 200, watcher.update(await readJson(req)));
+    if (b === 'test' && m === 'POST') {
+      const first = registry.first();
+      let frame = null;
+      try { frame = first ? await registry.driver(first.id)?.camera.snapshot() : null; } catch { /* no camera */ }
+      const r = await watcher.push({ title: 'Centauri Anywhere test', message: 'Alerts are working. You\'ll get a message like this when something needs you.', priority: 3, tags: 'bell', frame });
+      if (!r.sent) return send(res, 400, { error: 'Set an ntfy topic first' });
+      return send(res, 200, r);
+    }
+    if (b && c === 'snapshot' && m === 'GET') {
+      if (!/^[a-f0-9]{12}$/.test(b)) return send(res, 404, 'not found');
+      return serveFile(res, watcher.snapshotPath(b), 'private, max-age=86400');
+    }
+  }
+
+  if (a === 'models' && b && c === 'slice' && m === 'POST') {
+    const found = store.findModel(b);
+    if (!found) return send(res, 404, { error: 'model not found' });
+    const body = await readJson(req);
+    const printer = registry.get(body.printerId) || registry.first();
+    if (!printer) return send(res, 400, { error: 'Add a printer first' });
+    const job = slicer.start({ stlPath: store.modelPath(b), model: found.model, projectId: found.project.id, printer });
+    return send(res, 202, job);
+  }
+
+  if (a === 'slices') {
+    if (!b && m === 'GET') return send(res, 200, { slicer: slicer.available(), slices: slicer.list({ modelId: url.searchParams.get('modelId') }) });
+    const job = b && slicer.get(b);
+    if (!job) return send(res, 404, { error: 'slice not found' });
+    if (!c && m === 'GET') return send(res, 200, job);
+    if (!c && m === 'DELETE') { slicer.remove(b); return send(res, 200, { ok: true }); }
+    if (c === 'preview' && m === 'GET') {
+      if (job.state !== 'done') return send(res, 409, { error: 'Not sliced yet' });
+      return serveFile(res, slicer.previewPath(job), 'private, max-age=86400');
+    }
+    if (c === 'file' && m === 'GET') {
+      if (job.state !== 'done') return send(res, 409, { error: 'Not sliced yet' });
+      return serveFile(res, slicer.outputPath(job), 'private, max-age=86400');
+    }
+    if (c === 'print' && m === 'POST') {
+      const body = await readJson(req).catch(() => ({}));
+      return send(res, 202, await printSlice(job, body));
+    }
+  }
+
   if (a === 'models' && b && c === 'file' && m === 'GET') {
     const found = store.findModel(b);
     if (!found) return send(res, 404, 'not found');
@@ -236,6 +292,50 @@ async function handleApi(req, res, url) {
   return send(res, 404, { error: 'not found' });
 }
 
+// Send a finished slice to its printer and start it. Answers once the
+// checks pass; upload progress shows on the job as it goes.
+async function printSlice(job, { printerId, useAms } = {}) {
+  if (job.state !== 'done') throw Object.assign(new Error('Slice the model first'), { status: 409 });
+  if (job.print && ['uploading', 'starting'].includes(job.print.state)) throw Object.assign(new Error('Already sending this file'), { status: 409 });
+  const printer = registry.get(printerId || job.printerId);
+  if (!printer) throw Object.assign(new Error('That printer was removed'), { status: 404 });
+  if (printer.brand !== job.brand) throw Object.assign(new Error(`This file was sliced for a ${job.brand === 'bambu' ? 'Bambu Lab' : 'Elegoo'} printer. Slice it again for ${printer.name}.`), { status: 400 });
+  const driver = registry.driver(printer.id);
+  if (!driver?.connected) throw Object.assign(new Error(`${printer.name} is offline`), { status: 503 });
+  const st = registry.status(printer.id).state;
+  if (!['idle', 'complete', 'stopped', ...(printer.brand === 'bambu' ? ['error'] : [])].includes(st)) {
+    throw Object.assign(new Error(`${printer.name} is busy. Wait until the current job is finished and the bed is clear.`), { status: 409 });
+  }
+  job.print = { state: 'uploading', progress: 0, printerId: printer.id, printerName: printer.name, at: new Date().toISOString(), error: null };
+  slicer.save();
+  const remote = job.output === '3mf' ? job.fileName.replace(/\.gcode$/, '.gcode.3mf') : job.fileName;
+  driver.sendAndPrint(slicer.outputPath(job), remote, {
+    useAms,
+    onProgress: (f) => { job.print.progress = Math.round(f * 100) / 100; },
+    onStage: (s) => { job.print.state = s; },
+  }).then(() => {
+    job.print.state = 'started'; job.print.progress = 1;
+    watching.set(printer.id, { sliceId: job.id, fileName: remote, since: Date.now() });
+    try { store.logPrint(job.projectId, { filename: remote, state: 'Started from the app', progress: 0, printerId: printer.id, printerName: printer.name }); } catch { /* project gone */ }
+  }).catch((e) => {
+    job.print.state = 'failed'; job.print.error = e.message;
+  }).finally(() => slicer.save());
+  return job;
+}
+
+// Which slice each printer is running, for the print watcher's preview.
+const watching = new Map();
+function sliceFor(printerId) {
+  const st = registry.status(printerId);
+  const name = st?.job?.filename ? String(st.job.filename).replace(/^.*\//, '') : null;
+  const w = watching.get(printerId);
+  const base = (n) => String(n || '').replace(/\.gcode(\.3mf)?$/i, '');
+  if (w && (!name || base(name) === base(w.fileName))) return w;
+  if (!name) return null;
+  const job = slicer.list().find((j) => j.state === 'done' && j.printerId === printerId && base(j.fileName) === base(name));
+  return job ? { sliceId: job.id, fileName: job.fileName } : null;
+}
+
 // Routes for one printer: /api/printers/:id/<rest>
 async function printerRoute(req, res, url, id, rest) {
   const { p, d } = printerOr404(id);
@@ -243,6 +343,12 @@ async function printerRoute(req, res, url, id, rest) {
   const m = req.method;
 
   if (a === 'status' && m === 'GET') return send(res, 200, registry.status(id));
+  if (a === 'watch' && m === 'GET') {
+    const snap = watcher.snapshot();
+    const sl = sliceFor(id);
+    const job = sl ? slicer.get(sl.sliceId) : null;
+    return send(res, 200, { live: snap.live[id] || null, settings: snap.settings, model: snap.model, slice: job && job.state === 'done' ? { id: job.id, fileName: job.fileName, summary: job.summary, settings: job.settings } : null, events: snap.events.filter((e) => e.printerId === id).slice(0, 10) });
+  }
 
   if (a === 'print' && m === 'POST') {
     if (b === 'pause') return send(res, 200, (await d.pause()) || { ok: true });
@@ -341,7 +447,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.4.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.5.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pages loaded inside the app (camera, 3D viewer) and three.js itself.
@@ -404,6 +510,10 @@ function broadcast() {
   }, 500);
 }
 registry.on('status', broadcast);
+watcher.on('event', (ev) => {
+  const msg = JSON.stringify({ type: 'alert', data: ev });
+  for (const ws of wss.clients) if (ws.readyState === 1) ws.send(msg);
+});
 setInterval(() => {
   for (const ws of wss.clients) {
     if (!ws.isAlive) { ws.terminate(); continue; }
@@ -417,6 +527,7 @@ server.listen(config.port, config.host, () => {
   log.info(`Access token: ${config.token}`);
   log.info(`Data folder: ${config.dataDir}`);
   firstRun();
+  watcher.start();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { registry.stopAll(); server.close(); process.exit(0); });

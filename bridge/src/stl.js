@@ -25,3 +25,31 @@ export function stlBounds(file) {
   const r = (n) => Math.round(n * 100) / 100;
   return { x: r(max[0] - min[0]), y: r(max[1] - min[1]), z: r(max[2] - min[2]) };
 }
+
+// Writes a scaled copy of an STL as binary. OrcaSlicer's own --scale
+// option crashes when run headless, so the bridge scales the mesh itself.
+export function writeScaledStl(src, dest, factor) {
+  const buf = fs.readFileSync(src);
+  const count = buf.length >= 84 ? buf.readUInt32LE(80) : 0;
+  if (buf.length >= 84 && 84 + count * 50 === buf.length) {
+    const out = Buffer.from(buf);
+    for (let i = 0; i < count; i++) {
+      const o = 84 + i * 50 + 12;
+      for (let k = 0; k < 9; k++) out.writeFloatLE(buf.readFloatLE(o + k * 4) * factor, o + k * 4);
+    }
+    fs.writeFileSync(dest, out);
+    return;
+  }
+  const tris = [];
+  const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
+  const text = buf.toString('latin1');
+  let m, cur = [];
+  while ((m = re.exec(text))) {
+    cur.push(+m[1] * factor, +m[2] * factor, +m[3] * factor);
+    if (cur.length === 9) { tris.push(cur); cur = []; }
+  }
+  const out = Buffer.alloc(84 + tris.length * 50);
+  out.writeUInt32LE(tris.length, 80);
+  tris.forEach((t, i) => { for (let k = 0; k < 9; k++) out.writeFloatLE(t[k], 84 + i * 50 + 12 + k * 4); });
+  fs.writeFileSync(dest, out);
+}

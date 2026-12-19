@@ -1,6 +1,6 @@
 {
   "name": "centauri-anywhere-bridge",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Home bridge for Centauri Anywhere: talks to Elegoo (SDCP) and Bambu Lab (MQTT) printers and serves a secure API for the app.",
   "type": "module",
   "main": "src/server.js",
@@ -14,12 +14,18 @@
     "node": ">=20"
   },
   "dependencies": {
+    "basic-ftp": "6.2.6",
     "busboy": "^1.6.0",
+    "jpeg-js": "0.4.4",
     "mqtt": "^5.18.0",
     "three": "^0.187.0",
     "ws": "^8.18.0"
   },
   "devDependencies": {
-    "aedes": "^2.1.0"
+    "aedes": "^2.1.0",
+    "ftp-srv": "4.6.3"
+  },
+  "optionalDependencies": {
+    "onnxruntime-node": "1.31.1"
   }
 }

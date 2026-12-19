@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { SdcpPrinter, CMD, startPrintData, READY_STATES } from '../sdcp.js';
 import { normalize, normalizeHistory } from '../status.js';
 import { CameraRelay, mjpegSource } from '../camera.js';
+import { uploadElegoo } from '../upload.js';
 
 const ACK_TEXT = {
   1: 'The printer is busy',
@@ -73,6 +74,24 @@ export class ElegooDriver extends EventEmitter {
     const data = startPrintData(filename);
     this.log.info?.(`[printer] ${this.cfg.name}: starting ${data.Filename}`);
     return this.cmd(CMD.START_PRINT, data);
+  }
+
+  // Send a sliced file, then start it. Refuses before uploading if busy.
+  async sendAndPrint(file, remoteName, { onProgress, onStage } = {}) {
+    if (!this.sdcp.connected) throw Object.assign(new Error('Printer is offline'), { status: 503 });
+    if (!READY_STATES.includes(this.status().state)) {
+      throw Object.assign(new Error('The printer is busy. Wait until the current job is finished and the bed is clear.'), { status: 409 });
+    }
+    onStage?.('uploading');
+    await uploadElegoo({ ip: this.cfg.ip, port: this.cfg.uploadPort || 80, file, remoteName, onProgress });
+    onStage?.('starting');
+    // The printer can take a moment to list a fresh upload.
+    for (let i = 0; ; i++) {
+      try { return await this.startPrint(remoteName); } catch (e) {
+        if (i < 3 && /not found/i.test(e.message)) { await new Promise((r) => setTimeout(r, 1500)); continue; }
+        throw e;
+      }
+    }
   }
 
   async history(thumbUrl) {

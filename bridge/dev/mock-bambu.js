@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Aedes } from 'aedes';
+import { FtpSrv } from 'ftp-srv';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const SERIAL = process.env.SERIAL || 'MOCKA1SERIAL01';
@@ -23,7 +24,7 @@ if (!fs.existsSync(certFile)) {
 const tlsOpts = { key: fs.readFileSync(keyFile), cert: fs.readFileSync(certFile), maxVersion: 'TLSv1.2' };
 const frames = fs.readdirSync(path.join(here, 'frames')).sort().map((f) => fs.readFileSync(path.join(here, 'frames', f)));
 
-const job = { state: 'RUNNING', percent: 62, layer: 88, total: 142, light: 'on', name: 'Desk organizer' };
+const job = { state: process.env.MOCK_IDLE ? 'IDLE' : 'RUNNING', percent: 62, layer: 88, total: 142, light: 'on', name: 'Desk organizer' };
 const start = Math.floor(Date.now() / 1000) - 3200;
 
 function report(full) {
@@ -54,6 +55,16 @@ function report(full) {
   return { print: p };
 }
 
+// SD card over implicit FTPS on 990 (MOCK_FTP_PORT to change).
+const sdDir = path.join(certDir, 'sdcard');
+fs.mkdirSync(sdDir, { recursive: true });
+const ftpPort = Number(process.env.MOCK_FTP_PORT || 990);
+const ftp = new FtpSrv({ url: `ftps://127.0.0.1:${ftpPort}`, pasv_url: '127.0.0.1', pasv_min: 50000, pasv_max: 50100, tls: tlsOpts, anonymous: false, greeting: 'mock A1' });
+ftp.on('login', ({ username, password }, resolve, reject) => (username === 'bblp' && password === CODE ? resolve({ root: sdDir }) : reject(new Error('530 Login incorrect'))));
+ftp.on('client-error', ({ error }) => console.log('[mock-bambu] ftp error', error?.message));
+await ftp.listen();
+console.log(`[mock-bambu] FTPS on ${ftpPort}`);
+
 const broker = await Aedes.createBroker();
 broker.authenticate = (_client, user, pass, cb) => cb(null, user === 'bblp' && pass?.toString() === CODE);
 broker.authorizeSubscribe = (_client, sub, cb) => cb(sub.topic === `device/${SERIAL}/report` ? null : new Error('bad topic'), sub);
@@ -68,6 +79,11 @@ broker.on('publish', (packet, client) => {
   if (cmd === 'pause') job.state = 'PAUSE';
   if (cmd === 'resume') job.state = 'RUNNING';
   if (cmd === 'stop') job.state = 'FAILED';
+  if (cmd === 'project_file') {
+    const file = path.join(sdDir, path.basename(String(msg.print.url || '').replace(/^file:\/\/\/sdcard\//, '')));
+    if (!fs.existsSync(file)) { console.log('[mock-bambu] project_file: no such file', file); job.state = 'FAILED'; }
+    else Object.assign(job, { state: 'RUNNING', percent: 0, layer: 0, name: msg.print.subtask_name || 'job' });
+  }
   if (msg.system?.command === 'ledctrl') job.light = msg.system.led_mode;
   publish(report(true));
 });

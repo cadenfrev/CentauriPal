@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import mqtt from 'mqtt';
 import { CameraRelay } from '../camera.js';
+import { uploadBambu } from '../upload.js';
 
 const STATES = {
   IDLE: { key: 'idle', label: 'Idle' },
@@ -42,7 +43,9 @@ const SPEED = { 1: 50, 2: 100, 3: 124, 4: 166 };
 
 export function normalizeBambu({ report, connected, ip, name, model, lastSeen, serial }) {
   const p = report || {};
-  const st = STATES[p.gcode_state] || (p.gcode_state ? { key: 'busy', label: String(p.gcode_state) } : null);
+  let st = STATES[p.gcode_state] || (p.gcode_state ? { key: 'busy', label: String(p.gcode_state) } : null);
+  // FAILED with no error code means someone stopped the print.
+  if (p.gcode_state === 'FAILED' && !num(p.print_error)) st = { key: 'stopped', label: 'Stopped' };
   let progress = num(p.mc_percent);
   const remainingSec = num(p.mc_remaining_time) != null ? num(p.mc_remaining_time) * 60 : null;
   if (st?.key === 'complete') progress = 100;
@@ -208,7 +211,32 @@ export class BambuDriver extends EventEmitter {
   // Bambu printers keep files on their SD card behind FTPS; not exposed here.
   async files() { return []; }
   async startPrint() {
-    throw Object.assign(new Error('Starting prints on Bambu printers is done from Bambu Studio or Handy for now'), { status: 501 });
+    throw Object.assign(new Error('Reprinting old jobs on Bambu printers is done from Bambu Studio or Handy for now'), { status: 501 });
+  }
+
+  // Upload a sliced .gcode.3mf to the SD card over FTPS and start it.
+  // Needs LAN Only mode with Developer mode on (or Bambu Studio's LAN printing).
+  async sendAndPrint(file, remoteName, { onProgress, onStage, useAms = false } = {}) {
+    if (!this.connected) throw Object.assign(new Error('Printer is offline'), { status: 503 });
+    if (!['idle', 'complete', 'stopped', 'error'].includes(this.status().state) || this.report.gcode_state === 'PREPARE') {
+      throw Object.assign(new Error('The printer is busy. Wait until the current job is finished and the bed is clear.'), { status: 409 });
+    }
+    const name = remoteName.endsWith('.gcode.3mf') ? remoteName : remoteName.replace(/\.gcode$/i, '') + '.gcode.3mf';
+    onStage?.('uploading');
+    await uploadBambu({ ip: this.cfg.ip, accessCode: this.cfg.accessCode, port: this.cfg.ftpPort || 990, file, remoteName: name, onProgress });
+    onStage?.('starting');
+    await this.publish({
+      print: {
+        sequence_id: '0', command: 'project_file', param: 'Metadata/plate_1.gcode',
+        url: `file:///sdcard/${name}`, file: name, md5: '',
+        subtask_name: name.replace(/\.gcode\.3mf$/, ''),
+        project_id: '0', profile_id: '0', task_id: '0', subtask_id: '0',
+        bed_type: 'auto', bed_leveling: true, flow_cali: false, vibration_cali: false, layer_inspect: false, timelapse: false,
+        use_ams: !!useAms, ams_mapping: useAms ? [0] : [],
+      },
+    });
+    setTimeout(() => this.pushAll(), 1500);
+    return { ok: true };
   }
 
   // Bambu printers have no local print history, so the bridge keeps its own.

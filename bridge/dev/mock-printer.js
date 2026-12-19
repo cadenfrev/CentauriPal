@@ -6,6 +6,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import dgram from 'node:dgram';
 import { fileURLToPath } from 'node:url';
+import crypto from 'node:crypto';
+import Busboy from 'busboy';
 import { WebSocketServer } from 'ws';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -27,7 +29,35 @@ const HISTORY = [
   Thumbnail: `http://127.0.0.1:3031/thumb/${i}.jpg`, ErrorStatusReason: status === 2 ? 4 : 0,
 }));
 
-const job = { status: 13, layer: 37, elapsed: 1100, paused: false, light: 1 };
+const job = { status: process.env.MOCK_IDLE ? 9 : 13, layer: 37, elapsed: 1100, paused: false, light: 1 };
+const FILES = new Map([['benchy_PLA_0.2mm.gcode', 1234567], ['phone_stand_PLA.gcode', 2234567]]);
+
+// File upload like the real printer's port 80 (here MOCK_UPLOAD_PORT, default 8081).
+const uploads = new Map(); // uuid -> { chunks: [], size }
+http.createServer((req, res) => {
+  if (req.method !== 'POST' || req.url !== '/uploadFile/upload') return res.writeHead(404).end();
+  const fields = {}; let data = null; let name = null;
+  const bb = Busboy({ headers: req.headers });
+  bb.on('field', (k, v) => { fields[k] = v; });
+  bb.on('file', (_k, stream, info) => { name = info.filename; const parts = []; stream.on('data', (d) => parts.push(d)); stream.on('end', () => { data = Buffer.concat(parts); }); });
+  bb.on('close', () => {
+    const reply = (code) => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ code, messages: null, data: {}, success: code === '000000' }));
+    if (!data || !fields.Uuid || fields['S-File-MD5'] == null) return reply('000001');
+    const u = uploads.get(fields.Uuid) || { chunks: [], total: Number(fields.TotalSize) };
+    u.chunks.push([Number(fields.Offset), data]); uploads.set(fields.Uuid, u);
+    const got = u.chunks.reduce((a, [, d]) => a + d.length, 0);
+    if (got >= u.total) {
+      const all = Buffer.concat(u.chunks.sort((a, b) => a[0] - b[0]).map(([, d]) => d));
+      const md5 = crypto.createHash('md5').update(all).digest('hex');
+      uploads.delete(fields.Uuid);
+      if (md5 !== fields['S-File-MD5']) { console.log('[mock] upload MD5 mismatch'); return reply('000003'); }
+      FILES.set(name, all.length);
+      console.log(`[mock] received ${name} (${all.length} bytes)`);
+    }
+    reply('000000');
+  });
+  req.pipe(bb);
+}).listen(Number(process.env.MOCK_UPLOAD_PORT || 8081), () => console.log('mock upload on http://127.0.0.1:' + (process.env.MOCK_UPLOAD_PORT || 8081)));
 
 function statusMsg() {
   const printing = job.status === 13;
@@ -51,7 +81,7 @@ function statusMsg() {
         TotalLayer: TOTAL_LAYERS,
         CurrentTicks: job.elapsed,
         TotalTicks: TOTAL_SEC,
-        Filename: 'benchy_PLA_0.2mm.gcode',
+        Filename: job.filename || 'benchy_PLA_0.2mm.gcode',
         TaskId: 'mock-task-1',
         Progress: Math.round((job.elapsed / TOTAL_SEC) * 100),
         ErrorNumber: 0,
@@ -117,15 +147,14 @@ wss.on('connection', (ws) => {
         for (const c of wss.clients) c.terminate();
         return;
       }
-      const files = ['benchy_PLA_0.2mm.gcode', 'phone_stand_PLA.gcode'];
-      if (!files.includes(d.Filename)) data = { Ack: 2 };
-      else Object.assign(job, { status: 13, layer: 0, elapsed: 0 });
+      if (!FILES.has(d.Filename)) data = { Ack: 2 };
+      else Object.assign(job, { status: 13, layer: 0, elapsed: 0, filename: d.Filename });
     }
     if (cmd === 403) job.light = req.Data.Data?.LightStatus?.SecondLight ? 1 : 0;
     if (cmd === 386) data = { Ack: 0, VideoUrl: '127.0.0.1:3031/video' };
     if (cmd === 320) data = { Ack: 0, HistoryData: HISTORY.map((h) => h.TaskId) };
     if (cmd === 321) data = { Ack: 0, HistoryDetailList: HISTORY.filter((h) => (req.Data.Data?.Id || []).includes(h.TaskId)) };
-    if (cmd === 258) data = { Ack: 0, FileList: [{ name: '/local/benchy_PLA_0.2mm.gcode', usedSize: 1234567, type: 1 }, { name: '/local/phone_stand_PLA.gcode', usedSize: 2234567, type: 1 }] };
+    if (cmd === 258) data = { Ack: 0, FileList: [...FILES].map(([n, size]) => ({ name: `/local/${n}`, usedSize: size, type: 1 })) };
     ws.send(JSON.stringify({ Id: req.Id, Data: { Cmd: cmd, Data: data, RequestID: req.Data.RequestID, MainboardID: ID, TimeStamp: Math.floor(Date.now() / 1000) }, Topic: `sdcp/response/${ID}` }));
     if (cmd >= 128) ws.send(JSON.stringify(statusMsg()));
   });

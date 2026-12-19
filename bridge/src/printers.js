@@ -34,6 +34,10 @@ function validate(input, prev = {}) {
   if (input.serial !== undefined) out.serial = clean(input.serial, 40).toUpperCase();
   if (input.accessCode !== undefined && input.accessCode !== '') out.accessCode = clean(input.accessCode, 40);
   if (input.cameraUrl !== undefined) out.cameraUrl = clean(input.cameraUrl, 500);
+  // Ports are only changed for testing against the mock printers.
+  for (const k of ['uploadPort', 'ftpPort']) {
+    if (input[k] !== undefined) { const n = Number(input[k]); if (Number.isInteger(n) && n > 0 && n < 65536) out[k] = n; else delete out[k]; }
+  }
   if (!out.brand) throw Object.assign(new Error('Pick a brand'), { status: 400 });
   if (!out.ip) throw Object.assign(new Error('The printer\'s IP address is required'), { status: 400 });
   if (out.brand === 'bambu') {
