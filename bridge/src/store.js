@@ -111,15 +111,55 @@ export class ProjectStore {
     return true;
   }
 
+  // Brings in a project kept on a phone in Home Wi-Fi mode. Running it again
+  // finds the copy made last time instead of making another, so a copy that
+  // was cut off part way can simply be run again. The STL files are sent
+  // afterwards; the answer says which ones are still missing.
+  importProject(src = {}) {
+    const sourceId = clean(src.sourceId, 80);
+    if (!sourceId) throw Object.assign(new Error('sourceId is required'), { status: 400 });
+    let p = this.projects.find((x) => x.importedFrom === sourceId);
+    if (!p) {
+      const now = new Date().toISOString();
+      const iso = (v) => (typeof v === 'string' && !Number.isNaN(Date.parse(v)) ? v : now);
+      p = {
+        id: crypto.randomUUID(),
+        name: clean(src.name, 120) || 'Untitled project',
+        notes: clean(src.notes, 20000),
+        status: PROJECT_STATUSES.includes(src.status) ? src.status : 'active',
+        models: [],
+        links: (Array.isArray(src.links) ? src.links : []).slice(0, 100).filter((l) => l && /^https?:\/\//i.test(String(l.url || ''))).map((l) => ({
+          id: crypto.randomUUID(), url: clean(l.url, 2000), title: clean(l.title, 300), site: clean(l.site, 120),
+          image: /^https?:\/\//i.test(String(l.image || '')) ? clean(l.image, 2000) : '', description: clean(l.description, 1000), addedAt: iso(l.addedAt),
+        })),
+        prints: (Array.isArray(src.prints) ? src.prints : []).slice(0, 200).map((e) => ({
+          at: iso(e?.at), filename: clean(e?.filename, 300), state: clean(e?.state, 60),
+          progress: Number.isFinite(e?.progress) ? e.progress : null, printerName: e?.printerName ? clean(e.printerName, 60) : null,
+        })),
+        createdAt: iso(src.createdAt),
+        updatedAt: iso(src.updatedAt),
+        importedFrom: sourceId,
+      };
+      this.projects.push(p);
+      this.save();
+    }
+    const models = (Array.isArray(src.models) ? src.models : []).map((m) => {
+      const have = p.models.find((x) => x.importedFrom && x.importedFrom === String(m?.sourceId || ''));
+      return { sourceId: String(m?.sourceId || ''), id: have?.id || null, needsFile: !have };
+    });
+    return { project: this.withDefaults(p), models };
+  }
+
   modelPath(modelId) {
     if (!/^[a-f0-9-]{36}$/.test(modelId)) throw new Error('bad model id');
     return path.join(this.modelsDir, modelId + '.stl');
   }
 
-  addModel(projectId, { id, name, size, dims }) {
+  addModel(projectId, { id, name, size, dims, importedFrom = null }) {
     const p = this.get(projectId);
     if (!p) return null;
     const m = { id, name: clean(name, 200) || 'model.stl', size, dims: dims || null, settings: { ...DEFAULT_SETTINGS }, uploadedAt: new Date().toISOString() };
+    if (importedFrom) m.importedFrom = clean(importedFrom, 80);
     p.models.push(m);
     p.updatedAt = m.uploadedAt;
     this.save();

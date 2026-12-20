@@ -12,9 +12,10 @@ import { stlBounds } from './stl.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
-import { Slicer } from './slicer.js';
+import { orcaHome, Slicer } from './slicer.js';
 import { Watcher } from './watch.js';
 import QRCode from 'qrcode';
+import { OrcaInstaller } from './orcaInstall.js';
 import { Pairing, isLocalRequest, lanUrls, tailscaleState, enableFunnel } from './pairing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +31,7 @@ const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
 const slicer = new Slicer({ dataDir: config.dataDir });
+const orcaInstaller = new OrcaInstaller({ home: orcaHome(config.dataDir), log, onDone: () => slicer.refresh() });
 const pairing = new Pairing({ token: config.token, port: config.port, log });
 const watcher = new Watcher({ dataDir: config.dataDir, registry, log });
 watcher.sliceFor = (printerId) => sliceFor(printerId);
@@ -176,6 +178,14 @@ async function handleApi(req, res, url) {
   // the whole picture so the app can redraw in one go.
   const snap = () => send(res, 200, filament.book.snapshot());
   if (a === 'filament' && !b && m === 'GET') return snap();
+
+  // Moving what a phone kept in Home Wi-Fi mode onto the bridge.
+  if (a === 'import' && b === 'project' && m === 'POST') return send(res, 200, store.importProject(await readJson(req, 2_000_000)));
+  if (a === 'import' && b === 'filament' && m === 'POST') {
+    const body = await readJson(req, 4_000_000);
+    const added = filament.change((f) => f.importFrom(body.filament || {}, body.printerMap || {}));
+    return send(res, 200, { added, ...filament.book.snapshot() });
+  }
   if (a === 'spools') {
     if (!b && m === 'POST') { const body = await readJson(req); filament.change((f) => f.addSpool(body)); return snap(); }
     if (b && !c && m === 'PATCH') { const body = await readJson(req); filament.change((f) => f.updateSpool(b, body)); return snap(); }
@@ -200,7 +210,7 @@ async function handleApi(req, res, url) {
     if (!c && m === 'GET') return send(res, 200, p);
     if (!c && m === 'PATCH') return send(res, 200, store.update(b, await readJson(req)));
     if (!c && m === 'DELETE') { store.remove(b); return send(res, 200, { ok: true }); }
-    if (c === 'models' && !d && m === 'POST') return uploadModel(req, res, p);
+    if (c === 'models' && !d && m === 'POST') return uploadModel(req, res, p, url.searchParams.get('from'));
     if (c === 'models' && d && m === 'PATCH') {
       const model = store.updateModel(b, d, await readJson(req));
       return model ? send(res, 200, { model, project: store.get(b) }) : send(res, 404, { error: 'model not found' });
@@ -343,7 +353,8 @@ async function setupInfo() {
     lastPaired: pairing.lastPaired,
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
-    version: '1.6.0',
+    slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
+    version: '1.6.1',
   };
 }
 
@@ -425,7 +436,7 @@ async function printerRoute(req, res, url, id, rest) {
   return send(res, 404, { error: 'not found' });
 }
 
-function uploadModel(req, res, project) {
+function uploadModel(req, res, project, importedFrom = null) {
   let bb;
   try { bb = Busboy({ headers: req.headers, limits: { files: 10, fileSize: config.maxUploadMb * 1024 * 1024 } }); } catch {
     return send(res, 400, { error: 'expected multipart/form-data' });
@@ -447,7 +458,7 @@ function uploadModel(req, res, project) {
         if (tooBig) { fs.rmSync(dest, { force: true }); return resolve(null); }
         let dims = null;
         try { dims = stlBounds(dest); } catch {}
-        resolve(store.addModel(project.id, { id, name, size, dims }));
+        resolve(store.addModel(project.id, { id, name, size, dims, importedFrom }));
       });
       out.on('error', reject);
     }));
@@ -471,7 +482,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.6.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.6.1', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.
@@ -489,6 +500,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/setup') return serveFile(res, path.join(publicDir, 'setup.html'));
       if (url.pathname === '/setup/info') return send(res, 200, await setupInfo());
       if (url.pathname === '/setup/quit' && req.method === 'POST') { send(res, 200, { ok: true }); setTimeout(() => { registry.stopAll(); process.exit(0); }, 200); return; }
+      if (url.pathname === '/setup/install-slicer' && req.method === 'POST') { orcaInstaller.start(); return send(res, 200, await setupInfo()); }
       if (url.pathname === '/setup/new-code' && req.method === 'POST') { pairing.rotate(); return send(res, 200, await setupInfo()); }
       if (url.pathname === '/setup/funnel' && req.method === 'POST') { const r = await enableFunnel(config.port); return send(res, 200, { ...r, info: await setupInfo() }); }
       return send(res, 404, 'not found');

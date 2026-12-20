@@ -40,7 +40,11 @@ In the app, tap **Connect to my computer**, then **Scan QR code** (or type the 6
 
 The code works once, for 10 minutes, and only while the setup page is open. Five wrong guesses throw it away, and pairing stops for an hour after 20 wrong guesses, so it's safe even though the bridge is on the internet. The setup page itself only opens on the computer running the bridge.
 
-After pairing, the Android app uses the computer's home address while you're on your Wi-Fi and its internet address when you're away. It switches by itself.
+After pairing, the Android app uses the computer's home address while you're on your Wi-Fi and its internet address when you're away. It switches by itself the moment the phone joins or leaves a network.
+
+If you used Home Wi-Fi mode before, pairing copies that phone's printers (Bambu access codes included), projects with their STL files and settings, spools and calendar to the computer. Running it again (Settings, **Copy to my computer**) only adds what's missing.
+
+**Slicing:** the Windows installer downloads OrcaSlicer for you. If it's missing, press **Install slicer** on the setup page; no restart needed.
 
 ### Mac, Linux or Docker
 

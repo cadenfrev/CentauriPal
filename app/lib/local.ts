@@ -580,3 +580,32 @@ function go(){img.src=src+(src.indexOf('?')<0?'?':'&')+'t='+Date.now()}
 document.addEventListener('visibilitychange',function(){if(!document.hidden)go()});go();
 </script></body></html>`;
 }
+
+// Everything Home Wi-Fi mode keeps on this phone, for copying to the bridge
+// on your computer. Access codes come along so Bambu printers work there too.
+export type LocalExport = {
+  printers: (LocalPrinter & { accessCode: string | null })[];
+  projects: Project[];
+  modelUri: (modelId: string) => string | null;
+  filament: { spools: unknown[]; usage: unknown[]; plans: unknown[] };
+};
+
+export async function exportLocalData(seedIp = ''): Promise<LocalExport> {
+  const printers = await Promise.all((await localPrinters.list(seedIp || undefined)).map(async (p) => ({ ...p, accessCode: isBambu(p) ? await accessCode(p.id) : null })));
+  const projects = await store.list();
+  const modelsDir = new Directory(Paths.document, 'centauri', 'models');
+  let filament = { spools: [] as unknown[], usage: [] as unknown[], plans: [] as unknown[] };
+  try {
+    const f = new File(Paths.document, 'centauri', 'filament.json');
+    if (f.exists) filament = { ...filament, ...JSON.parse(await f.text()) };
+  } catch {}
+  return {
+    printers,
+    projects,
+    filament,
+    modelUri: (id) => {
+      const f = new File(modelsDir, `${id}.stl`);
+      return f.exists ? f.uri : null;
+    },
+  };
+}

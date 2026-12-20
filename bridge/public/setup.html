@@ -84,8 +84,19 @@ function render() {
   else rows += row('warn', 'Away from home: off', 'Turn on Tailscale Funnel so the app works away from home.', funnelPending ? '<button id="funnel" disabled>Waiting for you to approve it in Tailscale…</button>' : '<button id="funnel">Turn on</button>');
   if (!info.printers.length) rows += row('warn', 'No printers yet', 'Add them in the app, or the bridge will find your Centauri Carbon.');
   for (const p of info.printers) rows += row(p.connected ? 'good' : 'bad', esc(p.name), p.connected ? 'Connected' : 'Not reachable right now');
-  rows += row(info.slicer ? 'good' : 'warn', info.slicer ? 'Slicer ready' : 'Slicer not installed', info.slicer ? '' : 'Run the installer again and say yes to OrcaSlicer to slice in the app.');
+  const si = info.slicerInstall || {};
+  if (info.slicer) rows += row('good', 'Slicer ready', 'You can slice and print from the app.');
+  else if (si.state === 'downloading') rows += row('warn', 'Installing the slicer…', `Downloading OrcaSlicer, ${Math.round((si.progress || 0) * 100)}%`);
+  else if (si.state === 'unpacking') rows += row('warn', 'Installing the slicer…', 'Unpacking OrcaSlicer');
+  else if (!si.supported) rows += row('warn', 'Slicer not installed', 'Install OrcaSlicer from <a href="https://orcaslicer.com" target="_blank">orcaslicer.com</a> on this computer to slice in the app.');
+  else rows += row('warn', 'Slicer not installed', (si.error ? `Last try failed: ${esc(si.error)}. ` : '') + 'Needed to slice in the app. A 124 MB download.', '<button id="slicer">Install slicer</button>');
   $('status').innerHTML = rows;
+  const sb = $('slicer');
+  if (sb) sb.onclick = async () => {
+    sb.disabled = true; sb.textContent = 'Starting…';
+    const r = await fetch('/setup/install-slicer', { method: 'POST' }).then((x) => x.json()).catch(() => null);
+    if (r) { info = r; render(); }
+  };
   const f = $('funnel');
   if (f) f.onclick = async () => {
     f.disabled = true; f.textContent = 'Turning on…';

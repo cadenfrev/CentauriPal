@@ -4,6 +4,7 @@ import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } fr
 import { router, useLocalSearchParams } from 'expo-router';
 
 import { PillTabs, PressScale, Toggle } from '@/components/motion';
+import { MoveCard } from '@/components/MoveCard';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Body, Button, Card, Field, Icon, Label, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
@@ -56,7 +57,7 @@ export default function SettingsScreen() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <ScreenHeader eyebrow="Connection, look and camera" title="Settings" />
-        {canLocal ? (
+        {canLocal && !(settings.token && (settings.lanUrl || settings.publicUrl)) ? (
           <Card>
             <Label>How to connect</Label>
             <PillTabs<ConnectionMode>
@@ -120,11 +121,21 @@ export default function SettingsScreen() {
                 />
                 <Field label="Access token" value={token} onChangeText={setToken} placeholder="From the bridge's data folder" secureTextEntry />
                 <Button title={dirty || settings.mode !== 'bridge' || !settings.api ? 'Test and save' : 'Test connection'} onPress={testAndSave} busy={testing} disabled={!url.trim() || !token.trim()} />
+                {settings.token && canLocal ? (
+                  <Button title="Disconnect from my computer" kind="secondary" onPress={async () => {
+                    if (await confirm('Disconnect from your computer?', 'This phone goes back to Home Wi-Fi only mode. Your computer keeps everything.', 'Disconnect')) {
+                      await settings.forget();
+                      await settings.setConnectionMode('local');
+                    }
+                  }} />
+                ) : null}
               </View>
             ) : null}
             {result ? <Body style={{ color: result.ok ? t.good : t.bad }}>{result.text}</Body> : null}
           </Card>
         ) : null}
+
+        {paired && canLocal ? <MoveCard /> : null}
 
         {settings.api && settings.mode === tab ? (
           <Card>
@@ -221,7 +232,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.6.0</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.6.1</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

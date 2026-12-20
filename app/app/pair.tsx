@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PressScale } from '@/components/motion';
+import { MoveCard } from '@/components/MoveCard';
 import { QrScanner, qrScannerSupported } from '@/components/QrScanner';
 import { Body, Button, Card, Field, Icon, Label, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
@@ -42,7 +43,6 @@ export default function PairScreen() {
       const result = await pair(link.code, candidates);
       await settings.applyPairing(result);
       setPhase('done');
-      setTimeout(() => router.replace('/'), 1200);
     } catch (e: any) {
       setError(e.message);
       setPhase('idle');
@@ -76,6 +76,9 @@ export default function PairScreen() {
         <View style={[styles.bigCheck, { backgroundColor: t.good }]}><Icon name="check" size={40} color="#fff" /></View>
         <Text style={{ color: t.text, fontSize: 24, fontWeight: '700' }}>Connected</Text>
         <Body style={{ color: t.muted, textAlign: 'center' }}>Your phone is paired with your computer.</Body>
+        <View style={{ alignSelf: 'stretch', marginTop: 12 }}>
+          <MoveCard auto onDone={(r) => setTimeout(() => router.replace('/'), r && r.failed.length ? 6000 : r ? 2000 : 1200)} />
+        </View>
       </View>
     );
   }

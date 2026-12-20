@@ -207,6 +207,34 @@ export class FilamentBook {
     return out;
   }
 
+  // Adds spools, usage and plans kept on a phone in Home Wi-Fi mode. Items
+  // already here (same id) are skipped, so running it twice changes nothing.
+  // printerMap turns the phone's printer ids into this bridge's.
+  importFrom(data = {}, printerMap = {}) {
+    const mapPrinter = (id) => (id && printerMap[id]) || null;
+    const has = (list, id) => list.some((x) => x.id === id);
+    let added = 0;
+    for (const s of Array.isArray(data.spools) ? data.spools : []) {
+      if (!s?.id || has(this.spools, s.id)) continue;
+      this.spools.push({ ...cleanSpool(s), id: String(s.id).slice(0, 40), addedAt: s.addedAt || new Date().toISOString(), emptiedAt: s.emptiedAt || null, printerId: mapPrinter(s.printerId) });
+      added++;
+    }
+    for (const u of Array.isArray(data.usage) ? data.usage : []) {
+      if (!u?.id || has(this.usage, u.id) || !has(this.spools, u.spoolId)) continue;
+      const g = Number(u.grams);
+      if (!Number.isFinite(g) || g <= 0) continue;
+      this.usage.push({ id: String(u.id).slice(0, 40), spoolId: u.spoolId, grams: g, label: String(u.label || '').slice(0, 200), printerId: mapPrinter(u.printerId), planId: u.planId || null, sourceId: u.sourceId || null, at: u.at || new Date().toISOString() });
+      added++;
+    }
+    this.usage.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+    for (const p of Array.isArray(data.plans) ? data.plans : []) {
+      if (!p?.id || has(this.plans, p.id)) continue;
+      this.plans.push({ ...p, id: String(p.id).slice(0, 40), printerId: mapPrinter(p.printerId) });
+      added++;
+    }
+    return added;
+  }
+
   snapshot() {
     return { spools: this.spools, usage: this.usage.slice(0, 300), plans: this.plans, stats: this.stats(), shortfalls: this.shortfalls() };
   }

@@ -16,6 +16,8 @@ import { writeScaledStl } from './stl.js';
 const CANDIDATES = {
   darwin: ['/Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer'],
   win32: [
+    ...(process.env.LOCALAPPDATA ? [path.join(process.env.LOCALAPPDATA, 'CentauriAnywhere', 'orca', 'orca-slicer.exe')] : []),
+    path.join(process.env.ProgramFiles || 'C:\\Program Files', 'OrcaSlicer', 'orca-slicer.exe'),
     'C:\\Program Files\\OrcaSlicer\\orca-slicer.exe',
     'C:\\Program Files\\OrcaSlicer\\OrcaSlicer.exe',
   ],
@@ -35,8 +37,14 @@ function profilesNear(bin) {
   return options.find((p) => fs.existsSync(path.join(p, 'Elegoo'))) || null;
 }
 
-export function findOrca(env = process.env) {
-  const list = [env.ORCA_SLICER, ...(CANDIDATES[process.platform] || [])].filter(Boolean);
+// Where the setup page's "Install slicer" button puts OrcaSlicer.
+export function orcaHome(dataDir) {
+  if (process.platform === 'win32' && process.env.LOCALAPPDATA) return path.join(process.env.LOCALAPPDATA, 'CentauriAnywhere', 'orca');
+  return path.join(dataDir, 'orca');
+}
+
+export function findOrca(env = process.env, extra = []) {
+  const list = [env.ORCA_SLICER, ...extra, ...(CANDIDATES[process.platform] || [])].filter(Boolean);
   for (const bin of list) {
     if (!fs.existsSync(bin)) continue;
     const profiles = profilesNear(bin);
@@ -289,12 +297,21 @@ export class Slicer {
     // Jobs that were running when the bridge stopped can't finish.
     for (const j of this.jobs) if (j.state === 'slicing' || j.state === 'queued') { j.state = 'failed'; j.error = 'The bridge restarted during slicing'; }
     this.queue = Promise.resolve();
+    this.dataDir = dataDir;
+    if (!this.orca) this.refresh();
+  }
+
+  // Looks again, e.g. after OrcaSlicer was installed while the bridge ran.
+  refresh() {
+    this.orca = findOrca(process.env, [path.join(orcaHome(this.dataDir), process.platform === 'win32' ? 'orca-slicer.exe' : 'bin/orca-slicer')]);
+    return !!this.orca;
   }
 
   available() {
+    if (!this.orca) this.refresh();
     return this.orca ? { ok: true, profiles: Object.keys(MACHINES) } : {
       ok: false,
-      reason: 'Install OrcaSlicer on the computer running the bridge (or set ORCA_SLICER to its path) to slice in the app.',
+      reason: 'The slicer isn\'t installed on your computer yet. On the computer, open the Centauri Anywhere setup page and press "Install slicer".',
     };
   }
 

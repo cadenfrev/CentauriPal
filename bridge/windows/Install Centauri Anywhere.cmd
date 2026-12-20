@@ -109,18 +109,15 @@ if exist "%APP%\orca\orca-slicer.exe" (
   echo         OrcaSlicer is already installed.
   goto :orca_done
 )
-echo         The app can slice your STL files on this computer. That needs
-echo         OrcaSlicer, a 124 MB download.
-choice /c YN /n /m "        Download it now? [Y/N] "
-if errorlevel 2 goto :orca_done
+echo         Downloading OrcaSlicer so the app can slice (124 MB)...
 curl.exe -L --fail --progress-bar -o "%TEMP%\ca-orca.zip" "%ORCA_URL%" || goto :orca_failed
 if not exist "%APP%\orca" mkdir "%APP%\orca"
 tar.exe -xf "%TEMP%\ca-orca.zip" -C "%APP%\orca" || goto :orca_failed
 del "%TEMP%\ca-orca.zip" >nul 2>&1
 goto :orca_done
 :orca_failed
-echo         The slicer download did not finish. Everything else still works,
-echo         and you can run this installer again later to add it.
+echo         The slicer download did not finish. Everything else still works.
+echo         Press "Install slicer" on the setup page to try again.
 :orca_done
 
 rem --- Start with Windows ---------------------------------------------

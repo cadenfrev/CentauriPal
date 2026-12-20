@@ -1,4 +1,5 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import * as Network from 'expo-network';
 import { AppState, Platform } from 'react-native';
 import { client, Client, normalizeUrl } from './api';
 import { localClient } from './local';
@@ -64,7 +65,9 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       setToken(t || '');
       if (m === 'snapshot' || m === 'live') setMode(m);
       if (a === 'light' || a === 'dark' || a === 'system') setAppearanceState(a);
-      if (md === 'local' && Platform.OS !== 'web') setModeState('local');
+      // Paired with a computer: that handles home and away by itself, so
+      // Home Wi-Fi only mode is left for people without one.
+      if (md === 'local' && Platform.OS !== 'web' && !(t && (lan || pub))) setModeState('local');
       setPrinterIp(ip || '');
       setReady(true);
     })();
@@ -114,8 +117,14 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     };
     pick();
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active') pick(); });
-    const timer = setInterval(pick, 120_000);
-    return () => { alive = false; sub.remove(); clearInterval(timer); };
+    // Joining or leaving Wi-Fi: look again once the new network has settled.
+    let netTimer: ReturnType<typeof setTimeout> | undefined;
+    const net = Network.addNetworkStateListener(() => {
+      clearTimeout(netTimer);
+      netTimer = setTimeout(pick, 1500);
+    });
+    const timer = setInterval(pick, 30_000);
+    return () => { alive = false; sub.remove(); net.remove(); clearTimeout(netTimer); clearInterval(timer); };
   }, [mode, token, lanUrl, publicUrl, routeTick]);
 
   const setCameraMode = useCallback(async (m: CameraMode) => {
