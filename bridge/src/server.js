@@ -159,6 +159,13 @@ async function handleApi(req, res, url) {
   const [a, b, c, d] = parts;
   const m = req.method;
 
+  // Addresses of this computer, so a web app opened on the home address can
+  // offer its away-from-home (Tailscale Funnel) address.
+  if (a === 'connection' && m === 'GET') {
+    const ts = await tailscaleState(config.port).catch(() => ({}));
+    return send(res, 200, { lan: lanUrls(config.port), public: ts.url || null, tailscale: { installed: !!ts.installed, funnel: !!ts.url } });
+  }
+
   // Older apps talk to a single printer: map those routes to the first one.
   if (['status', 'print', 'light', 'files', 'history', 'camera'].includes(a)) {
     const first = registry.first();
@@ -396,12 +403,12 @@ async function setupInfo() {
   const link = `${ts.url || lan[0] || `http://localhost:${config.port}`}/pair?${q}`;
   const qr = await QRCode.toString(link, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
   return {
-    code, expiresAt, link, qr, lan, tailscale: ts,
+    code, expiresAt, link, qr, lan, tailscale: { ...ts, approve: ts.funnel ? null : funnelAuto.link },
     lastPaired: pairing.lastPaired,
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '1.7.2',
+    version: '1.7.3',
   };
 }
 
@@ -529,7 +536,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.7.2', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.7.3', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.
@@ -625,12 +632,36 @@ setInterval(() => {
   }
 }, 25_000);
 
+// Keep "Away from home" (Tailscale Funnel) on by itself: once Tailscale is
+// installed and signed in, turn Funnel on for the bridge port, and check
+// again every 10 minutes. `--bg` makes Tailscale remember it across
+// restarts. If the tailnet still has to allow Funnel, Tailscale gives an
+// approval link, which the setup page shows.
+let funnelAuto = { link: null, at: 0, busy: false, message: null };
+async function keepFunnelOn() {
+  if (funnelAuto.busy || process.env.NO_AUTO_FUNNEL) return;
+  funnelAuto.busy = true;
+  try {
+    const ts = await tailscaleState(config.port).catch(() => ({}));
+    if (!ts.installed || !ts.loggedIn || ts.funnel || ts.manual) { if (ts.funnel) funnelAuto.link = null; return; }
+    // An approval is waiting: don't start another CLI run for a while.
+    if (funnelAuto.link && Date.now() - funnelAuto.at < 9 * 60_000) return;
+    log.info?.('[funnel] turning on Away from home');
+    const r = await enableFunnel(config.port);
+    funnelAuto = { ...funnelAuto, link: r.link || null, at: Date.now(), message: r.ok ? null : r.message };
+    if (r.ok) log.info?.('[funnel] on');
+    else if (r.link) log.info?.('[funnel] waiting for approval in Tailscale: open the setup page');
+  } finally { funnelAuto.busy = false; }
+}
+
 server.listen(config.port, config.host, () => {
   log.info(`Centauri Anywhere bridge listening on http://${config.host}:${config.port}`);
   log.info(`Connect your phone: open http://localhost:${config.port}/setup on this computer`);
   log.info(`Data folder: ${config.dataDir}`);
   firstRun();
   watcher.start();
+  setTimeout(keepFunnelOn, 3000);
+  setInterval(keepFunnelOn, 10 * 60_000).unref?.();
 });
 
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { registry.stopAll(); server.close(); process.exit(0); });

@@ -51,6 +51,7 @@
       <div class="qr" id="qr"></div>
       <div class="code" id="code">······</div>
       <p class="center small" id="expires">&nbsp;</p>
+      <p class="center small" id="homeonly" style="display:none;color:var(--warn)">Away from home is off, so this code connects on home Wi-Fi only. On iPhone, turn on Away from home first (under Status), then scan, so the home-screen app works everywhere.</p>
       <p class="center"><button class="soft" id="newcode">New code</button></p>
     </section>
     <section class="card">
@@ -75,12 +76,14 @@ function render() {
   $('expires').textContent = `Good for ${mins} more minute${mins === 1 ? '' : 's'}. One use.`;
   if (info.lastPaired && info.lastPaired !== shownPaired && Date.now() - info.lastPaired < 5 * 60000) { $('paired').style.display = 'block'; }
   const ts = info.tailscale || {};
+  $('homeonly').style.display = ts.funnel ? 'none' : 'block';
   let rows = '';
   rows += row('good', 'Bridge running', `Version ${esc(info.version)}`);
   rows += info.lan.length ? row('good', 'Home Wi-Fi address', info.lan.map((u) => `<code>${esc(u)}</code>`).join(' ')) : row('warn', 'No home network address found', 'Is this computer on Wi-Fi or Ethernet?');
   if (ts.funnel) rows += row('good', 'Away from home: on', `<code>${esc(ts.url)}</code>`);
   else if (!ts.installed) rows += row('warn', 'Away from home: off', 'Install <a href="https://tailscale.com/download/windows" target="_blank">Tailscale</a> on this computer and sign in, then come back. Nothing to install on your phone.');
   else if (!ts.loggedIn) rows += row('warn', 'Away from home: off', 'Open Tailscale on this computer and sign in.');
+  else if (ts.approve) rows += row('warn', 'Away from home: one click left', 'Tailscale needs you to allow Funnel once. Open the link, press Allow (or Enable), and this turns green by itself.', `<a class="btn" href="${esc(ts.approve)}" target="_blank" rel="noopener"><button>Allow in Tailscale</button></a>`);
   else rows += row('warn', 'Away from home: off', 'Turn on Tailscale Funnel so the app works away from home.', funnelPending ? '<button id="funnel" disabled>Waiting for you to approve it in Tailscale…</button>' : '<button id="funnel">Turn on</button>');
   if (!info.printers.length) rows += row('warn', 'No printers yet', 'Add them in the app, or the bridge will find your Centauri Carbon.');
   for (const p of info.printers) rows += row(p.connected ? 'good' : 'bad', esc(p.name), p.connected ? 'Connected' : 'Not reachable right now');

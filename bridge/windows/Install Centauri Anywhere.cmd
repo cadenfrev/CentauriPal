@@ -141,12 +141,12 @@ echo         Tailscale here. Nothing goes on your phone.
 choice /c YN /n /m "        Open the Tailscale download page? [Y/N] "
 if errorlevel 2 goto :ts_done
 start "" "https://tailscale.com/download/windows"
-echo         After Tailscale is installed and signed in, press "Turn on"
-echo         on the setup page that opens next.
+echo         After Tailscale is installed and signed in, Away from home
+echo         turns on by itself within 10 minutes (or press "Turn on").
 goto :ts_done
 :ts_found
-echo         Tailscale is installed. On the setup page that opens next,
-echo         press "Turn on" next to "Away from home" if it is not green yet.
+echo         Tailscale is installed. Away from home turns on by itself.
+echo         If the setup page shows "Allow in Tailscale", press it once.
 :ts_done
 
 rem --- Start it now ---------------------------------------------------

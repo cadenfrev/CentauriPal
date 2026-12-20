@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AwayLink } from '@/components/AwayLink';
 import { dash } from '@/components/dashboard';
 import { FadeIn, Pill, PillTabs, PressScale, Skeleton } from '@/components/motion';
 import { BigNumber, Card, Empty, Icon, ScreenHeader } from '@/components/ui';
@@ -81,6 +82,7 @@ export default function HomeScreen() {
           </View>
         }
       />
+      <AwayLink />
 
       {error && printers == null ? (
         <Card>

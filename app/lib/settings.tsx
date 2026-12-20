@@ -35,6 +35,17 @@ type Settings = {
 
 const Ctx = createContext<Settings | null>(null);
 
+function takeHandoffToken(): string | null {
+  if (Platform.OS !== 'web' || typeof window === 'undefined') return null;
+  const m = window.location.hash.match(/connect=([A-Za-z0-9_-]{8,200})/);
+  if (!m) return null;
+  window.history.replaceState(null, '', window.location.pathname + window.location.search);
+  return m[1];
+}
+
+// Read once when the app loads, before the router looks at the address.
+const HANDOFF = takeHandoffToken();
+
 // When the web version is served by the bridge itself, its address is the
 // page's own origin.
 function defaultUrl(): string {
@@ -61,8 +72,19 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
       const [u, t, m, a, md, ip, lan, pub] = await Promise.all([loadValue('bridgeUrl'), loadValue('bridgeToken'), loadValue('cameraMode'), loadValue('appearance'), loadValue('connectionMode'), loadValue('printerIp'), loadValue('bridgeLan'), loadValue('bridgePublic')]);
       setLanUrl(lan || '');
       setPublicUrl(pub || '');
-      setUrl(u || defaultUrl());
-      setToken(t || '');
+      // Handed over from the web app on the home address (see AwayLink):
+      // the token travels in the link's #fragment, which never leaves the phone.
+      const handed = HANDOFF;
+      if (handed) {
+        await Promise.all([saveValue('bridgeUrl', defaultUrl()), saveValue('bridgeToken', handed), saveValue('connectionMode', 'bridge')]);
+        setUrl(defaultUrl());
+        setToken(handed);
+        // The router can put the address back while it starts; clear it again.
+        setTimeout(() => window.history.replaceState(null, '', window.location.pathname + window.location.search), 800);
+      } else {
+        setUrl(u || defaultUrl());
+        setToken(t || '');
+      }
       if (m === 'snapshot' || m === 'live') setMode(m);
       if (a === 'light' || a === 'dark' || a === 'system') setAppearanceState(a);
       // Paired with a computer: that handles home and away by itself, so
