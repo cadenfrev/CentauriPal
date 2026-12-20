@@ -414,7 +414,7 @@ function directClient(p: LocalPrinter): PrinterClient & { current: () => ReturnT
     resume: () => withPrinter(() => printer.command(CMD.RESUME)),
     stop: () => withPrinter(() => printer.command(CMD.STOP)),
     setLight: (on: boolean) => withPrinter(() => printer.request(CMD.CONTROL, { LightStatus: { SecondLight: on ? 1 : 0, RgbLight: [0, 0, 0] } })),
-    files: () => withPrinter(async () => ({ files: (await printer.command(CMD.LIST_FILES, { Url: '/local' })).FileList || [] })),
+    files: () => withPrinter(async () => ({ files: (await printer.command(CMD.LIST_FILES, { Url: '/local/' })).FileList || [] })),
     history: () => withPrinter(async () => {
       const ids: string[] = (await printer.command(CMD.HISTORY)).HistoryData || [];
       if (!ids.length) return [];

@@ -2,26 +2,19 @@ import type { HistoryItem, PrinterClient } from './api';
 import { confirm, notify } from './confirm';
 
 // Starts a past job again, if its file is still stored on the printer.
+// Tapping a recent print asks first and sends nothing to the printer until
+// you say yes. It no longer reads the printer's file list beforehand: that
+// command made some printers drop the connection. If the file is gone, the
+// printer simply says so.
 export async function printAgain(api: PrinterClient, item: HistoryItem): Promise<boolean> {
-  let files: { name: string }[];
-  try {
-    files = (await api.files()).files;
-  } catch (e: any) {
-    notify('Could not check the printer', e.message);
-    return false;
-  }
-  const base = (n: string) => n.replace(/^.*\//, '').toLowerCase();
-  const match = files.find((f) => base(f.name) === base(item.name));
-  if (!match) {
-    notify('File not on the printer', `${item.name} is no longer stored on the printer, so it can't be printed again from here.`);
-    return false;
-  }
   if (!(await confirm('Print this again?', `${item.name} will start printing right away. Make sure the bed is clear.`, 'Start print'))) return false;
   try {
-    await api.startPrint(match.name);
+    await api.startPrint(item.name);
     return true;
   } catch (e: any) {
-    notify('Could not start the print', e.message);
+    if (/not found|code 2\b/i.test(e.message || '')) {
+      notify('File not on the printer', `${item.name} is no longer stored on the printer, so it can't be printed again from here.`);
+    } else notify('Could not start the print', e.message);
     return false;
   }
 }

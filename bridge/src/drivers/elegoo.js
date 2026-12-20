@@ -63,8 +63,9 @@ export class ElegooDriver extends EventEmitter {
     await this.sdcp.setLight(on);
     this.sdcp.request(CMD.STATUS).catch(() => {});
   }
-  // "/local" is the form the printer's own web page sends.
-  async files(path = '/local') { return (await this.cmd(CMD.LIST_FILES, { Url: path.replace(/\/+$/, '') || '/local' })).FileList || []; }
+  // Onboard storage is "/local/" (USB is "/usb/"), with the trailing slash,
+  // as the SDCP docs give it.
+  async files(path = '/local/') { return (await this.cmd(CMD.LIST_FILES, { Url: `${String(path).replace(/\/+$/, '') || '/local'}/` })).FileList || []; }
 
   async startPrint(filename) {
     const state = this.status().state;

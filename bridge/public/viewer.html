@@ -299,6 +299,7 @@ function clampPlace() {
   place.x = Math.max(-PX / 2 + hx, Math.min(PX / 2 - hx, place.x));
   place.y = Math.max(-PY / 2 + hy, Math.min(PY / 2 - hy, place.y));
   modelView.group.position.set(place.x, place.y, 0);
+  if (typeof placeRings === 'function' && rings.group.visible) placeRings();
   needsRender = true;
 }
 modelView.group.visible = false;
@@ -473,19 +474,15 @@ canvas.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   maxPointers = Math.max(maxPointers, pointers.size);
   if (pointers.size === 1) tapStart = { x: e.clientX, y: e.clientY, t: performance.now() };
-  if (tool === 'paint' && pointers.size === 1) { painting = true; paintAt(e); }
-  if (pointers.size > 1) painting = false;
 });
 canvas.addEventListener('pointermove', (e) => {
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-  if (painting && pointers.size === 1) paintAt(e);
 });
 canvas.addEventListener('pointerup', (e) => {
   pointers.delete(e.pointerId);
   if (pointers.size) return;
   const wasSingle = maxPointers === 1;
   maxPointers = 0;
-  if (painting) { painting = false; renderPanel(); }
   if (!wasSingle || !tapStart) { tapStart = null; lastTap = null; return; }
   const moved = Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y);
   const quick = performance.now() - tapStart.t < 280;
@@ -506,6 +503,7 @@ canvas.addEventListener('dblclick', (e) => { if (e.pointerType !== 'touch' && !t
 // listener runs before the camera controls (capture on the stage) so the
 // view stays still while the model moves.
 let drag = null;
+let paintDrag = null, paintTurnOnly = false;
 const platePlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
 function plateAt(e) {
   const r = canvas.getBoundingClientRect();
@@ -515,7 +513,20 @@ function plateAt(e) {
 }
 function canMove() { return editing && mode === 'model' && !tool && !cutOpen && (basics.copies || 1) === 1; }
 $('stage').addEventListener('pointerdown', (e) => {
-  if (drag) { e.stopPropagation(); return; }
+  if (drag || rings.drag || paintDrag) { e.stopPropagation(); return; }
+  // Painting: a drag that starts on the model paints; anywhere else turns
+  // the view, and two fingers zoom, so you can paint from every side.
+  if (tool === 'paint' && e.target === canvas && e.isPrimary && !paintTurnOnly && hitModel(e)) {
+    paintDrag = { id: e.pointerId };
+    canvas.setPointerCapture?.(e.pointerId);
+    e.stopPropagation();
+    paintAt(e);
+    return;
+  }
+  if (e.target === canvas && e.isPrimary && editing && mode === 'model') {
+    const ax = ringAt(e);
+    if (ax) { startRingDrag(e, ax); canvas.setPointerCapture?.(e.pointerId); e.stopPropagation(); return; }
+  }
   if (e.target !== canvas || !canMove() || !e.isPrimary) return;
   const hit = hitModel(e);
   if (!hit) return;
@@ -526,6 +537,8 @@ $('stage').addEventListener('pointerdown', (e) => {
   status('Moving…');
 }, true);
 $('stage').addEventListener('pointermove', (e) => {
+  if (rings.drag && e.pointerId === rings.drag.id) { e.stopPropagation(); moveRingDrag(e); return; }
+  if (paintDrag && e.pointerId === paintDrag.id) { e.stopPropagation(); paintAt(e); return; }
   if (!drag || e.pointerId !== drag.id) return;
   e.stopPropagation();
   const p = plateAt(e);
@@ -535,6 +548,8 @@ $('stage').addEventListener('pointermove', (e) => {
   showPlace();
 }, true);
 const endDrag = (e) => {
+  if (rings.drag && e.pointerId === rings.drag.id) { e.stopPropagation(); endRingDrag(); return; }
+  if (paintDrag && e.pointerId === paintDrag.id) { e.stopPropagation(); paintDrag = null; renderPanel(); return; }
   if (!drag || e.pointerId !== drag.id) return;
   e.stopPropagation();
   const moved = Math.hypot(place.x - drag.from.x, place.y - drag.from.y) > 0.5;
@@ -556,6 +571,91 @@ function centerPlace() {
   clampPlace();
   saveSetting({ position: null });
   renderPanel();
+}
+
+// ---------- rotation rings (drag with a finger) ----------
+// Red turns around X, green around Y, blue around Z. They wrap the model
+// (Rotate with finger) or the cut plane while cutting.
+const rings = { group: new THREE.Group(), target: null, hits: [], drag: null };
+rings.group.visible = false;
+scene.add(rings.group);
+const RING_COLORS = { x: 0xef4444, y: 0x22c55e, z: 0x3b82f6 };
+function showRings(target) {
+  rings.target = target;
+  for (const c of [...rings.group.children]) { rings.group.remove(c); c.geometry.dispose(); }
+  rings.hits = [];
+  rings.group.visible = !!target && !!modelView.size;
+  if (!rings.group.visible) { needsRender = true; return; }
+  const s = modelView.size.clone().multiplyScalar(scale);
+  const R = Math.max(s.x, s.y, s.z) * 0.62 + 6;
+  for (const ax of ['x', 'y', 'z']) {
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(R, Math.max(0.6, R * 0.018), 8, 128), new THREE.MeshBasicMaterial({ color: RING_COLORS[ax], depthTest: false, transparent: true, opacity: 0.95 }));
+    const grab = new THREE.Mesh(new THREE.TorusGeometry(R, R * 0.09, 6, 64), new THREE.MeshBasicMaterial({ visible: false }));
+    for (const m of [ring, grab]) {
+      if (ax === 'x') m.rotation.y = Math.PI / 2; else if (ax === 'y') m.rotation.x = Math.PI / 2;
+      m.renderOrder = 10;
+      m.userData.axis = ax;
+      rings.group.add(m);
+    }
+    rings.hits.push(grab);
+  }
+  placeRings();
+}
+function placeRings() {
+  if (!rings.group.visible) return;
+  const c = rings.target === 'cut' && cutState.plane ? cutState.plane.position.clone() : new THREE.Vector3(0, 0, modelView.size.z * scale / 2);
+  rings.group.position.copy(c).add(modelView.group.position);
+  needsRender = true;
+}
+function screenAngle(e, center) {
+  const r = canvas.getBoundingClientRect();
+  const p = center.clone().project(camera);
+  const cx = r.left + (p.x + 1) / 2 * r.width, cy = r.top + (1 - p.y) / 2 * r.height;
+  return Math.atan2(-(e.clientY - cy), e.clientX - cx);
+}
+function ringAt(e) {
+  if (!rings.group.visible) return null;
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = ray.intersectObjects(rings.hits, false)[0];
+  return hit ? hit.object.userData.axis : null;
+}
+function startRingDrag(e, ax) {
+  const center = rings.group.position.clone();
+  const axis = AXIS_NORMAL[ax].clone();
+  const toCam = camera.position.clone().sub(center);
+  rings.drag = { id: e.pointerId, ax, axis, sign: axis.dot(toCam) >= 0 ? 1 : -1, a0: screenAngle(e, center), center, deg: 0,
+    startQuat: rings.target === 'cut' ? cutState.quat.clone() : modelView.mesh.quaternion.clone() };
+  for (const m of rings.group.children) if (m.material.visible !== false) m.material.opacity = m.userData.axis === ax ? 1 : 0.25;
+}
+function moveRingDrag(e) {
+  const d = rings.drag;
+  let a = screenAngle(e, d.center) - d.a0;
+  a = Math.atan2(Math.sin(a), Math.cos(a));
+  // Whole turns are fine; snap to 5° so angles come out tidy.
+  d.total = (d.total || 0) + (a - (d.last || 0)); d.last = a;
+  const deg = Math.round(THREE.MathUtils.radToDeg(d.total * d.sign) / 5) * 5;
+  d.deg = deg;
+  const q = new THREE.Quaternion().setFromAxisAngle(d.axis, THREE.MathUtils.degToRad(deg));
+  if (rings.target === 'cut') { cutState.quat.copy(q.multiply(d.startQuat)); showCutPlane(); }
+  else { modelView.mesh.quaternion.copy(q.multiply(d.startQuat)); needsRender = true; }
+  status(`${d.ax.toUpperCase()} ${deg > 0 ? '+' : ''}${deg}°`);
+}
+function endRingDrag() {
+  const d = rings.drag; rings.drag = null;
+  for (const m of rings.group.children) m.material.opacity = 0.95;
+  if (rings.target === 'cut') { renderPanel(); needsRender = true; return; }
+  // Bake the turn into the model, then stand it back on the plate.
+  const q = modelView.mesh.quaternion.clone();
+  modelView.mesh.quaternion.identity();
+  if (!d.deg) { needsRender = true; status(''); return; }
+  pushUndo();
+  const g = modelView.mesh.geometry.clone();
+  g.applyQuaternion(q);
+  setGeometry(g, modelView.paint);
+  changed();
+  showRings('model');
+  status(`Turned ${d.ax.toUpperCase()} ${d.deg > 0 ? '+' : ''}${d.deg}°. Not saved yet; slicing saves it.`);
 }
 
 const ray = new THREE.Raycaster();
@@ -648,23 +748,55 @@ function stretch(sx, sy, sz) {
   changed();
 }
 
-// Cut along a plane across one axis. Triangles crossing the plane are
-// split and the open edge is capped, so both pieces stay solid.
-const cutState = { axis: 'z', at: 0.5, keep: 'both', flip: true, plane: null };
+// Cut along a plane at any angle. The plane starts across one axis and can
+// be tilted with the X/Y/Z rings or the angle boxes. Triangles crossing the
+// plane are split and the open edge is capped, so both pieces stay solid.
+const cutState = { axis: 'z', at: 0.5, keep: 'both', flip: true, plane: null, quat: new THREE.Quaternion() };
+const AXIS_NORMAL = { x: new THREE.Vector3(1, 0, 0), y: new THREE.Vector3(0, 1, 0), z: new THREE.Vector3(0, 0, 1) };
+function setCutAxis(ax) {
+  cutState.axis = ax;
+  cutState.quat.setFromUnitVectors(new THREE.Vector3(0, 0, 1), AXIS_NORMAL[ax]);
+}
+setCutAxis('z');
+function cutNormal() { return new THREE.Vector3(0, 0, 1).applyQuaternion(cutState.quat).normalize(); }
+// Extent of the (scaled) model along a direction.
+function extentAlong(n) {
+  const pos = modelView.mesh.geometry.attributes.position.array;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < pos.length; i += 3) {
+    const d = (pos[i] * n.x + pos[i + 1] * n.y + pos[i + 2] * n.z) * scale;
+    if (d < lo) lo = d; if (d > hi) hi = d;
+  }
+  return { lo, hi };
+}
+function cutAngles() {
+  const e = new THREE.Euler().setFromQuaternion(cutState.quat, 'XYZ');
+  return { x: Math.round(THREE.MathUtils.radToDeg(e.x)), y: Math.round(THREE.MathUtils.radToDeg(e.y)), z: Math.round(THREE.MathUtils.radToDeg(e.z)) };
+}
+function setCutAngles(a) {
+  cutState.quat.setFromEuler(new THREE.Euler(THREE.MathUtils.degToRad(a.x), THREE.MathUtils.degToRad(a.y), THREE.MathUtils.degToRad(a.z), 'XYZ'));
+  showCutPlane();
+}
+function cutCenter() {
+  const n = cutNormal();
+  const { lo, hi } = extentAlong(n);
+  const d = lo + (hi - lo) * cutState.at;
+  // Through the model's middle, moved along the normal to the cut spot.
+  const mid = new THREE.Vector3(0, 0, modelView.size.z * scale / 2);
+  return mid.addScaledVector(n, d - mid.dot(n));
+}
 function showCutPlane() {
-  if (cutState.plane) { scene.remove(cutState.plane); cutState.plane.geometry.dispose(); cutState.plane = null; }
-  if (!(activePanel === 'edit' && cutOpen && modelView.size)) { needsRender = true; return; }
+  if (cutState.plane) { modelView.group.remove(cutState.plane); cutState.plane.geometry.dispose(); cutState.plane = null; }
+  const on = activePanel === 'edit' && cutOpen && !!modelView.size;
+  if (!on) { if (rings.target === 'cut') showRings(null); needsRender = true; return; }
   const s = modelView.size.clone().multiplyScalar(scale);
   const big = Math.max(s.x, s.y, s.z) * 1.4 + 10;
   const m = new THREE.Mesh(new THREE.PlaneGeometry(big, big), new THREE.MeshBasicMaterial({ color: 0x4f8cff, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }));
-  const ax = cutState.axis;
-  const lo = ax === 'z' ? 0 : -s[ax] / 2;
-  const v = lo + s[ax] * cutState.at;
-  if (ax === 'z') m.position.set(0, 0, v);
-  else if (ax === 'x') { m.rotation.y = Math.PI / 2; m.position.set(v, 0, s.z / 2); }
-  else { m.rotation.x = Math.PI / 2; m.position.set(0, v, s.z / 2); }
+  m.quaternion.copy(cutState.quat);
+  m.position.copy(cutCenter());
   cutState.plane = m;
-  scene.add(m);
+  modelView.group.add(m);
+  showRings('cut');
   needsRender = true;
 }
 function splitMesh(pos, ax, v) {
@@ -735,35 +867,72 @@ function capLoops(segs, A, v) {
   const flip = A === 1;
   return tris.map((t) => (flip ? [t[0], t[2], t[1]] : t));
 }
-function doCut() {
-  const pos = modelView.mesh.geometry.attributes.position.array;
-  const ax = cutState.axis;
-  const sz = modelView.size;
-  const lo = ax === 'z' ? 0 : -sz[ax] / 2;
-  const v = lo + sz[ax] * cutState.at;
-  const { above, below, segs, A } = splitMesh(pos, ax, v);
+async function doCut() {
+  // Turn the model so the cut plane is flat (normal = +Z), cut across Z,
+  // then turn both pieces back.
+  const n = cutNormal();
+  const toFlat = new THREE.Quaternion().setFromUnitVectors(n, new THREE.Vector3(0, 0, 1));
+  const back = toFlat.clone().invert();
+  const g0 = modelView.mesh.geometry.clone();
+  g0.applyQuaternion(toFlat);
+  const pos = g0.attributes.position.array;
+  let lo = Infinity, hi = -Infinity;
+  for (let i = 2; i < pos.length; i += 3) { if (pos[i] < lo) lo = pos[i]; if (pos[i] > hi) hi = pos[i]; }
+  const v = lo + (hi - lo) * cutState.at;
+  const { above, below, segs, A } = splitMesh(pos, 'z', v);
+  g0.dispose();
   if (!above.length || !below.length) { status('Move the cut so it goes through the model.', 'bad'); return; }
   const caps = capLoops(segs, A, v);
-  // Below piece: cap faces point up the axis; above piece: down.
+  // Below piece: cap faces point up; above piece: down.
   for (const t of caps) { below.push(...t[0], ...t[1], ...t[2]); above.push(...t[0], ...t[2], ...t[1]); }
   pushUndo();
   const keepAbove = cutState.keep !== 'below';
-  const kept = geometryFrom(new Float32Array(keepAbove ? above : below));
-  const other = cutState.keep === 'both' ? geometryFrom(new Float32Array(keepAbove ? below : above)) : null;
-  // Put the flat cut face on the plate, which usually prints best.
-  const flatDown = (g, isAbove) => {
-    if (!cutState.flip) return;
-    const n = new THREE.Vector3(); n.setComponent(A, isAbove ? -1 : 1);
-    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(n, new THREE.Vector3(0, 0, -1)));
+  const piece = (arr, isAbove) => {
+    const g = geometryFrom(new Float32Array(arr));
+    // Put the flat cut face on the plate, which usually prints best.
+    if (cutState.flip) g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, isAbove ? -1 : 1), new THREE.Vector3(0, 0, -1)));
+    else g.applyQuaternion(back);
+    return g;
   };
-  flatDown(kept, keepAbove);
-  if (other) flatDown(other, !keepAbove);
+  const kept = piece(keepAbove ? above : below, keepAbove);
+  const other = cutState.keep === 'both' ? piece(keepAbove ? below : above, !keepAbove) : null;
   setGeometry(kept, null);
   pendingPart = other;
   cutOpen = false;
   showCutPlane();
-  status(other ? 'Cut. Saving keeps this piece here and adds the other piece to the project.' : 'Cut. Save to keep it.', 'good');
   changed();
+  if (other) {
+    showCompanion(other);
+    // Save straight away so the other piece is never lost.
+    status('Saving both pieces…');
+    const ok = await saveAll();
+    if (ok) { renderPanel(); status(`Cut. Both pieces are saved; the other one is in this project as its own model.`, 'good'); }
+  } else status('Cut. Save to keep it.', 'good');
+}
+
+// The other piece of a cut, shown beside the model so you can see it.
+let companion = null;
+function showCompanion(g) {
+  if (companion) { scene.remove(companion); companion.geometry.dispose(); companion = null; }
+  if (!g) { needsRender = true; return; }
+  const c = g.clone();
+  c.computeBoundingBox();
+  const bb = c.boundingBox, sz = new THREE.Vector3(); bb.getSize(sz);
+  c.translate(-(bb.min.x + sz.x / 2), -(bb.min.y + sz.y / 2), -bb.min.z);
+  c.computeVertexNormals();
+  companion = new THREE.Mesh(c, new THREE.MeshStandardMaterial({ color: new THREE.Color(color), roughness: 0.6, transparent: true, opacity: 0.55 }));
+  companion.scale.setScalar(scale);
+  const mine = modelView.size.x * scale / 2, theirs = sz.x * scale / 2;
+  let x = place.x + mine + theirs + 10;
+  if (x + theirs > PX / 2) x = place.x - mine - theirs - 10;
+  companion.position.set(x, place.y, 0);
+  scene.add(companion);
+  needsRender = true;
+}
+function partName() {
+  const base = (info?.model?.name || 'model.stl').replace(/\.stl$/i, '');
+  const m = base.match(/^(.*) \(part (\d+)\)$/);
+  return m ? `${m[1]} (part ${Number(m[2]) + 1}).stl` : `${base} (part 2).stl`;
 }
 
 function binaryStl(geom) {
@@ -798,8 +967,7 @@ async function saveAll() {
     }
     if (pendingPart && info?.projectId) {
       const form = new FormData();
-      const base = (info.model?.name || 'model.stl').replace(/\.stl$/i, '');
-      form.append('file', new Blob([binaryStl(pendingPart)], { type: 'model/stl' }), `${base} (part 2).stl`);
+      form.append('file', new Blob([binaryStl(pendingPart)], { type: 'model/stl' }), partName());
       await api(`/api/projects/${info.projectId}/models`, { method: 'POST', body: form });
       pendingPart = null;
     }
@@ -915,7 +1083,13 @@ function renderEdit(body) {
   const rots = [];
   for (const sgn of [-90, 90]) for (const a of ['x', 'y', 'z']) rots.push(el('button', { onclick: () => rotate(a, sgn) }, `${a.toUpperCase()} ${sgn > 0 ? '+' : '−'}90°`));
   body.append(el('div', { class: 'grid' }, rots));
-  body.append(el('button', { class: 'btn soft', onclick: () => { tool = tool === 'flat' ? null : 'flat'; status(tool === 'flat' ? 'Tap the side that should sit on the plate.' : ''); renderPanel(); } }, tool === 'flat' ? 'Cancel lay flat' : 'Lay flat: tap a side'));
+  body.append(el('button', { class: 'btn soft' + (tool === 'rotate' ? ' on' : ''), onclick: () => {
+    tool = tool === 'rotate' ? null : 'rotate';
+    if (tool === 'rotate') { cutOpen = false; showCutPlane(); showRings('model'); status('Drag a ring: red turns around X, green around Y, blue around Z.'); }
+    else { showRings(null); status(''); }
+    renderPanel();
+  } }, tool === 'rotate' ? 'Done rotating' : 'Rotate with finger'));
+  body.append(el('button', { class: 'btn soft', onclick: () => { if (tool === 'rotate') showRings(null); tool = tool === 'flat' ? null : 'flat'; status(tool === 'flat' ? 'Tap the side that should sit on the plate.' : ''); renderPanel(); } }, tool === 'flat' ? 'Cancel lay flat' : 'Lay flat: tap a side'));
 
   body.append(el('div', { class: 'group' }, 'Size'));
   if (sz) body.append(el('p', { class: 'note' }, `${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)} mm`));
@@ -928,11 +1102,17 @@ function renderEdit(body) {
 
   body.append(el('div', { class: 'group' }, 'Cut'));
   if (!cutOpen) {
-    body.append(el('button', { class: 'btn soft', onclick: () => { cutOpen = true; showCutPlane(); renderPanel(); } }, 'Cut the model'));
+    body.append(el('button', { class: 'btn soft', onclick: () => { if (tool === 'rotate') tool = null; cutOpen = true; showCutPlane(); renderPanel(); } }, 'Cut the model'));
   } else {
-    body.append(el('div', { class: 'chips' }, ['z', 'x', 'y'].map((a) => el('button', { class: cutState.axis === a ? 'on' : '', onclick: () => { cutState.axis = a; showCutPlane(); renderPanel(); } }, a === 'z' ? 'Across (height)' : a === 'x' ? 'Left / right' : 'Front / back'))));
+    body.append(el('div', { class: 'chips' }, ['z', 'x', 'y'].map((a) => el('button', { class: cutState.axis === a ? 'on' : '', onclick: () => { setCutAxis(a); showCutPlane(); renderPanel(); } }, a === 'z' ? 'Across (height)' : a === 'x' ? 'Left / right' : 'Front / back'))));
+    body.append(el('p', { class: 'note' }, 'Tilt the cut: drag the coloured rings around it, or type the angles.'));
+    const ang = cutAngles();
+    for (const a of ['x', 'y', 'z']) {
+      body.append(el('div', { class: 'row' }, el('div', { class: 'lab' }, el('b', {}, `Tilt ${a.toUpperCase()} (°)`)),
+        numberControl(ang[a], { min: -180, max: 180, step: 5, onChange: (v) => { const cur = cutAngles(); cur[a] = v; setCutAngles(cur); } })));
+    }
     const label = el('span', {}, '');
-    const setLabel = () => { const s = modelView.size.clone().multiplyScalar(scale)[cutState.axis]; label.textContent = `${(s * cutState.at).toFixed(1)} of ${s.toFixed(1)} mm`; };
+    const setLabel = () => { const { lo, hi } = extentAlong(cutNormal()); const s = hi - lo; label.textContent = `${(s * cutState.at).toFixed(1)} of ${s.toFixed(1)} mm`; };
     setLabel();
     body.append(el('div', { class: 'row' }, el('div', { class: 'lab' }, el('b', {}, 'Where'), el('small', {}, label))));
     const range = el('input', { type: 'range', min: '0.01', max: '0.99', step: '0.005', value: String(cutState.at) });
@@ -953,7 +1133,7 @@ function renderEdit(body) {
         const r = await (await api(`/api/models/${encodeURIComponent(modelId)}/mesh`, { method: 'DELETE' })).json();
         if (info) info.model = r.model;
         undo.length = 0; pendingPart = null;
-        await loadModel();
+        showCompanion(null); await loadModel();
         dirtyMesh = dirtyPaint = false;
         renderPanel(); fitView();
         status('Back to the original.', 'good');
@@ -964,7 +1144,9 @@ function renderEdit(body) {
 }
 
 function renderPaint(body) {
-  body.append(el('p', { class: 'note' }, 'Paint where supports must go (green) or must never go (red). One finger paints; two fingers turn and zoom.'));
+  body.append(el('p', { class: 'note' }, 'Paint where supports must go (green) or must never go (red). Drag on the model to paint. Drag beside it to turn the view; pinch to zoom.'));
+  body.append(el('div', { class: 'row' }, el('div', { class: 'lab' }, el('b', {}, 'Just look around'), el('small', {}, 'Pause painting so any drag turns the view')),
+    el('button', { class: 'tog' + (paintTurnOnly ? ' on' : ''), onclick: (e) => { paintTurnOnly = !paintTurnOnly; e.currentTarget.classList.toggle('on', paintTurnOnly); } })));
   body.append(el('div', { class: 'grid' }, [[1, 'Supports here'], [2, 'No supports'], [0, 'Erase']].map(([v, l]) => el('button', { class: paintMode === v ? 'on' : '', onclick: () => { paintMode = v; renderPanel(); } }, l))));
   const bl = el('small', {}, `${brush} mm`);
   body.append(el('div', { class: 'row' }, el('div', { class: 'lab' }, el('b', {}, 'Brush size'), bl)));
@@ -1022,16 +1204,16 @@ function openPanel(open) {
   $('panel').classList.toggle('open', open);
   layout(); resize(); fitView();
   $('toolsBtn').style.visibility = open ? 'hidden' : 'visible';
-  if (!open) { tool = null; controls.enableRotate = true; cutOpen = false; showCutPlane(); }
+  if (!open) { tool = null; controls.enableRotate = true; cutOpen = false; showCutPlane(); showRings(null); }
   else enterPanel(activePanel);
 }
 function enterPanel(p) {
   const changedTab = p !== activePanel;
   activePanel = p;
-  tool = p === 'paint' ? 'paint' : (tool === 'flat' && p === 'edit' ? 'flat' : null);
-  controls.enableRotate = tool !== 'paint';
+  tool = p === 'paint' ? 'paint' : ((tool === 'flat' || tool === 'rotate') && p === 'edit' ? tool : null);
+  controls.enableRotate = true;
   if (p !== 'settings' && (mode !== 'model' || !close)) { setMode('model'); close = true; fitView(); }
-  if (p !== 'edit') { cutOpen = false; showCutPlane(); }
+  if (p !== 'edit') { cutOpen = false; showCutPlane(); showRings(null); }
   if (changedTab) $('panelBody').scrollTop = 0;
   renderPanel();
 }

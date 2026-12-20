@@ -4,7 +4,7 @@ import { useSettings } from '@/lib/settings';
 
 // The computer side has to be at least this new for the slicer tools,
 // smooth zoom and moving the model on the plate.
-export const NEEDED_BRIDGE = '1.7.1';
+export const NEEDED_BRIDGE = '1.8.0';
 
 export function olderThan(a: string, b: string) {
   const pa = a.split('.').map((n) => parseInt(n, 10) || 0);
