@@ -227,7 +227,7 @@ export type Client = {
   // Present when connected through the bridge.
   extras?: BridgeExtras;
   base: string;
-  health: () => Promise<{ ok: boolean; printerConnected: boolean }>;
+  health: () => Promise<{ ok: boolean; printerConnected: boolean; version?: string }>;
   // Brands this connection can talk to. Bambu needs the bridge.
   brands: Brand[];
   printers: () => Promise<PrinterEntry[]>;
@@ -471,7 +471,7 @@ export function client(conn: Connection): Client {
         (init?.panel ? '&panel=1' : '') +
         (init?.printer ? `&printer=${encodeURIComponent(init.printer)}` : ''),
     }),
-    health: () => call<{ ok: boolean; printerConnected: boolean }>('/api/health'),
+    health: () => call<{ ok: boolean; printerConnected: boolean; version?: string }>('/api/health'),
     filament: () => call<FilamentSnapshot>('/api/filament'),
     addSpool: (input) => call<FilamentSnapshot>('/api/spools', json('POST', input)),
     updateSpool: (id, input) => call<FilamentSnapshot>(`/api/spools/${id}`, json('PATCH', input)),

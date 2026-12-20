@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { StyleSheet, View } from 'react-native';
 
+import { UpdateComputer } from '@/components/UpdateComputer';
 import { WebFrame } from '@/components/WebFrame';
 import { useTheme } from '@/constants/Colors';
 import { useSettings } from '@/lib/settings';
@@ -34,6 +35,7 @@ export default function Viewer3DScreen() {
     <View style={{ flex: 1, backgroundColor: t.background }}>
       <Stack.Screen options={{ title: tools ? 'Slicer' : p.slice ? 'Sliced preview' : '3D preview' }} />
       <WebFrame source={source} style={StyleSheet.absoluteFill} />
+      {tools ? <View style={{ position: 'absolute', left: 10, right: 10, bottom: 10 }} pointerEvents="none"><UpdateComputer compact /></View> : null}
     </View>
   );
 }

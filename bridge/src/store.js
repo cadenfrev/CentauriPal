@@ -32,6 +32,12 @@ function cleanSettings(prev, patch = {}) {
   if (patch.supports !== undefined && SUPPORTS.includes(patch.supports)) out.supports = patch.supports;
   if (patch.copies !== undefined) out.copies = Math.round(n(patch.copies, 1, 99) ?? out.copies);
   if (patch.notes !== undefined) out.notes = clean(patch.notes, 5000);
+  // Where the model sits on the plate (its centre, in mm from the
+  // front-left corner). null lets the slicer place it.
+  if (patch.position !== undefined) {
+    const x = n(patch.position?.x, 0, 1000), y = n(patch.position?.y, 0, 1000);
+    out.position = x !== undefined && y !== undefined ? { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10 } : null;
+  }
   if (patch.advanced !== undefined) out.advanced = cleanAdvanced(out.advanced, patch.advanced);
   else if (out.advanced) out.advanced = cleanAdvanced({}, out.advanced);
   return out;

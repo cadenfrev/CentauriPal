@@ -287,6 +287,20 @@ function stlBuffer() {
 // ---------- the model ----------
 const PAINT_COLORS = { 1: new THREE.Color('#22c55e'), 2: new THREE.Color('#ef4444') };
 const modelView = { group: new THREE.Group(), size: null, mesh: null, material: null, paint: null, centroids: null };
+// Where the model sits, from the plate centre (mm). Saved as plate
+// coordinates (from the front-left corner) so the slicer keeps the spot.
+const place = { x: 0, y: 0, set: false };
+function footprint() {
+  const sz = modelView.size ? modelView.size.clone().multiplyScalar(scale) : new THREE.Vector3();
+  return { hx: Math.min(PX / 2, sz.x / 2), hy: Math.min(PY / 2, sz.y / 2) };
+}
+function clampPlace() {
+  const { hx, hy } = footprint();
+  place.x = Math.max(-PX / 2 + hx, Math.min(PX / 2 - hx, place.x));
+  place.y = Math.max(-PY / 2 + hy, Math.min(PY / 2 - hy, place.y));
+  modelView.group.position.set(place.x, place.y, 0);
+  needsRender = true;
+}
 modelView.group.visible = false;
 scene.add(modelView.group);
 let activePanel = 'settings';
@@ -320,6 +334,7 @@ function setGeometry(geom, paint = null) {
   }
   modelView.mesh.scale.setScalar(scale);
   recolor();
+  clampPlace();
   needsRender = true;
 }
 function recolor(only = null) {
@@ -396,7 +411,7 @@ const layerText = $('layerText');
 function current() {
   if (mode === 'slice' && sliceView.bounds) return { center: sliceView.bounds.center.clone(), size: sliceView.bounds.size.clone() };
   const sz = modelView.size ? modelView.size.clone().multiplyScalar(scale) : new THREE.Vector3(20, 20, 20);
-  return { center: new THREE.Vector3(0, 0, sz.z / 2), size: sz };
+  return { center: new THREE.Vector3(place.x, place.y, sz.z / 2), size: sz };
 }
 function fitView(animate = true) {
   const c = current();
@@ -434,7 +449,7 @@ function setMode(m) {
 function apply(opts = {}) {
   if (opts.scale) scale = Math.max(0.01, Number(opts.scale) / 100);
   if (opts.color && /^#[0-9a-f]{6}$/i.test(opts.color)) color = opts.color;
-  if (modelView.mesh) { modelView.mesh.scale.setScalar(scale); recolor(); }
+  if (modelView.mesh) { modelView.mesh.scale.setScalar(scale); recolor(); clampPlace(); }
   if (mode === 'model' && modelView.size) showSize(modelView.size.clone().multiplyScalar(scale), false);
   needsRender = true;
 }
@@ -485,6 +500,63 @@ canvas.addEventListener('pointerup', (e) => {
 });
 canvas.addEventListener('pointercancel', (e) => { pointers.delete(e.pointerId); if (!pointers.size) { maxPointers = 0; painting = false; tapStart = null; } });
 canvas.addEventListener('dblclick', (e) => { if (e.pointerType !== 'touch' && !tool) { close = !close; fitView(); } });
+
+// Move: in full screen, a one-finger drag that starts on the model slides
+// it across the plate. A drag anywhere else still turns the view. This
+// listener runs before the camera controls (capture on the stage) so the
+// view stays still while the model moves.
+let drag = null;
+const platePlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0);
+function plateAt(e) {
+  const r = canvas.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const p = new THREE.Vector3();
+  return ray.ray.intersectPlane(platePlane, p) ? p : null;
+}
+function canMove() { return editing && mode === 'model' && !tool && !cutOpen && (basics.copies || 1) === 1; }
+$('stage').addEventListener('pointerdown', (e) => {
+  if (drag) { e.stopPropagation(); return; }
+  if (e.target !== canvas || !canMove() || !e.isPrimary) return;
+  const hit = hitModel(e);
+  if (!hit) return;
+  const p = plateAt(e) || hit.point;
+  drag = { id: e.pointerId, dx: place.x - p.x, dy: place.y - p.y, from: { x: place.x, y: place.y } };
+  canvas.setPointerCapture?.(e.pointerId);
+  e.stopPropagation();
+  status('Moving…');
+}, true);
+$('stage').addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  e.stopPropagation();
+  const p = plateAt(e);
+  if (!p) return;
+  place.x = p.x + drag.dx; place.y = p.y + drag.dy;
+  clampPlace();
+  showPlace();
+}, true);
+const endDrag = (e) => {
+  if (!drag || e.pointerId !== drag.id) return;
+  e.stopPropagation();
+  const moved = Math.hypot(place.x - drag.from.x, place.y - drag.from.y) > 0.5;
+  drag = null;
+  if (moved) savePlace(); else status('');
+  renderPanel();
+};
+$('stage').addEventListener('pointerup', endDrag, true);
+$('stage').addEventListener('pointercancel', endDrag, true);
+function showPlace() {
+  status(`${(place.x + PX / 2).toFixed(0)} × ${(place.y + PY / 2).toFixed(0)} mm from the front-left corner`);
+}
+function savePlace() {
+  place.set = true;
+  saveSetting({ position: { x: Math.round((place.x + PX / 2) * 10) / 10, y: Math.round((place.y + PY / 2) * 10) / 10 } });
+}
+function centerPlace() {
+  place.x = 0; place.y = 0; place.set = false;
+  clampPlace();
+  saveSetting({ position: null });
+  renderPanel();
+}
 
 const ray = new THREE.Raycaster();
 function hitModel(e) {
@@ -826,6 +898,19 @@ function renderSettings(body) {
 
 function renderEdit(body) {
   const sz = modelView.size ? modelView.size.clone().multiplyScalar(scale) : null;
+  body.append(el('div', { class: 'group' }, 'Move'));
+  if ((basics.copies || 1) > 1) {
+    body.append(el('p', { class: 'note' }, 'With more than one copy, the slicer spreads them out on the plate by itself. Set copies to 1 to place the model yourself.'));
+  } else {
+    body.append(el('p', { class: 'note' }, place.set ? 'Drag the model to move it. It prints exactly here.' : 'Drag the model to move it. Right now the slicer places it in the middle.'));
+    const { hx, hy } = footprint();
+    body.append(el('div', { class: 'row' }, el('div', { class: 'lab' }, el('b', {}, 'Left to right (mm)'), el('small', {}, 'Model centre from the left edge')),
+      numberControl(Math.round(place.x + PX / 2), { min: Math.ceil(hx), max: Math.floor(PX - hx), step: 1, onChange: (v) => { place.x = v - PX / 2; clampPlace(); savePlace(); } })));
+    body.append(el('div', { class: 'row' }, el('div', { class: 'lab' }, el('b', {}, 'Front to back (mm)'), el('small', {}, 'Model centre from the front edge')),
+      numberControl(Math.round(place.y + PY / 2), { min: Math.ceil(hy), max: Math.floor(PY - hy), step: 1, onChange: (v) => { place.y = v - PY / 2; clampPlace(); savePlace(); } })));
+    body.append(el('button', { class: 'btn soft', disabled: !place.set && !place.x && !place.y, onclick: centerPlace }, 'Center on the plate'));
+  }
+
   body.append(el('div', { class: 'group' }, 'Rotate'));
   const rots = [];
   for (const sgn of [-90, 90]) for (const a of ['x', 'y', 'z']) rots.push(el('button', { onclick: () => rotate(a, sgn) }, `${a.toUpperCase()} ${sgn > 0 ? '+' : '−'}90°`));
@@ -983,7 +1068,7 @@ async function sliceNow() {
 
 async function setupEditing() {
   $('toolsBtn').style.display = 'block';
-  $('hint').innerHTML = 'Drag to turn · pinch to zoom';
+  $('hint').innerHTML = 'Drag the model to move it<br>Drag around it to turn · pinch to zoom';
   $('toolsBtn').addEventListener('click', () => openPanel(true));
   $('closePanel').addEventListener('click', () => openPanel(false));
   for (const b of document.querySelectorAll('#ptabs button')) b.addEventListener('click', () => enterPanel(b.dataset.p));
@@ -992,6 +1077,10 @@ async function setupEditing() {
     info = await (await api(`/api/models/${encodeURIComponent(modelId)}`)).json();
     basics = info.model.settings;
     advanced = { ...(basics.advanced || {}) };
+    if (basics.position && (basics.copies || 1) === 1) {
+      place.x = basics.position.x - PX / 2; place.y = basics.position.y - PY / 2; place.set = true;
+      clampPlace(); fitView();
+    }
   } catch (e) { status(e.message, 'bad'); }
   try {
     options = await (await api(`/api/slicer/options?modelId=${encodeURIComponent(modelId)}${printerId ? `&printerId=${encodeURIComponent(printerId)}` : ''}`)).json();

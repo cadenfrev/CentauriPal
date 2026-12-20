@@ -81,3 +81,32 @@ export function triangleCount(file) {
   if (buf.length >= 84 && 84 + count * 50 === buf.length) return count;
   return Math.floor((buf.toString('latin1').match(/vertex\s/g) || []).length / 3);
 }
+
+// Scales triangles and puts the model's footprint centre at (x, y) on the
+// plate with its bottom at z = 0. Plate coordinates start at the front-left
+// corner, the way the printer counts them.
+export function placeTriangles(tris, scale, x, y) {
+  let mnx = Infinity, mny = Infinity, mnz = Infinity, mxx = -Infinity, mxy = -Infinity;
+  for (let i = 0; i < tris.length; i += 3) {
+    const a = tris[i] * scale, b = tris[i + 1] * scale, c = tris[i + 2] * scale;
+    if (a < mnx) mnx = a; if (a > mxx) mxx = a;
+    if (b < mny) mny = b; if (b > mxy) mxy = b;
+    if (c < mnz) mnz = c;
+  }
+  const dx = x - (mnx + mxx) / 2, dy = y - (mny + mxy) / 2;
+  const out = new Float32Array(tris.length);
+  for (let i = 0; i < tris.length; i += 3) {
+    out[i] = tris[i] * scale + dx;
+    out[i + 1] = tris[i + 1] * scale + dy;
+    out[i + 2] = tris[i + 2] * scale - mnz;
+  }
+  return out;
+}
+
+export function writeTrianglesStl(dest, tris) {
+  const n = tris.length / 9;
+  const out = Buffer.alloc(84 + n * 50);
+  out.writeUInt32LE(n, 80);
+  for (let i = 0; i < n; i++) for (let k = 0; k < 9; k++) out.writeFloatLE(tris[i * 9 + k], 84 + i * 50 + 12 + k * 4);
+  fs.writeFileSync(dest, out);
+}

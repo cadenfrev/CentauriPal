@@ -6,6 +6,7 @@ import { ChipRow, ColorSwatches, colorName, Stepper } from '@/components/control
 import { PillTabs, Skeleton } from '@/components/motion';
 import { SliceCard } from '@/components/SliceCard';
 import { BigNumber, Card, Empty, Label } from '@/components/ui';
+import { UpdateComputer } from '@/components/UpdateComputer';
 import { Viewer3D } from '@/components/Viewer3D';
 import { useTheme } from '@/constants/Colors';
 import { Model, ModelSettings, Supports } from '@/lib/api';
@@ -110,6 +111,7 @@ export default function ModelScreen() {
         }}
       />
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" scrollEnabled={!touching}>
+        <UpdateComputer />
         <Card style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
           {ready ? (
             <Viewer3D

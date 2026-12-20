@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { readTriangles, writeScaledStl } from './stl.js';
+import { placeTriangles, readTriangles, writeScaledStl, writeTrianglesStl } from './stl.js';
 import { write3mf } from './threemf.js';
 import { advancedDefaults, applyAdvanced } from './advanced.js';
 
@@ -414,25 +414,36 @@ export class Slicer {
       const outDir = path.join(work, 'out');
       fs.mkdirSync(outDir);
       const copies = Math.max(1, Math.min(20, job.settings.copies || 1));
+      const scale = (job.settings.scalePct || 100) / 100;
+      // A spot picked with Move is kept as is; otherwise the slicer arranges.
+      const pos = copies === 1 && job.settings.position ? job.settings.position : null;
+      job.placed = !!pos;
       const args = [
         '--slice', '0',
         '--load-settings', `${files.machine};${files.process}`,
         '--load-filaments', files.filament,
-        '--arrange', '1',
+        '--arrange', pos ? '0' : '1',
         '--outputdir', outDir,
       ];
       if (job.output === '3mf') args.push('--export-3mf', 'plate.gcode.3mf');
-      if (paint) {
-        // Painted supports travel in a 3MF; copies go in as separate objects.
-        const tris = readTriangles(stlPath);
-        if (paint.length !== tris.length / 9) throw new Error('The support painting no longer matches this model. Open it in full screen and paint again.');
-        const mf = path.join(work, 'model.3mf');
-        write3mf(mf, tris, paint, { copies, scale: (job.settings.scalePct || 100) / 100, name: job.modelName });
-        args.push(mf);
+      if (paint || pos) {
+        let tris = readTriangles(stlPath);
+        if (paint && paint.length !== tris.length / 9) throw new Error('The support painting no longer matches this model. Open it in full screen and paint again.');
+        if (pos) tris = placeTriangles(tris, scale, pos.x, pos.y);
+        if (paint) {
+          // Painted supports travel in a 3MF; copies go in as separate objects.
+          const mf = path.join(work, 'model.3mf');
+          write3mf(mf, tris, paint, { copies, scale: pos ? 1 : scale, name: job.modelName });
+          args.push(mf);
+        } else {
+          const placed = path.join(work, 'model.stl');
+          writeTrianglesStl(placed, tris);
+          args.push(placed);
+        }
       } else {
-        if (job.settings.scalePct && job.settings.scalePct !== 100) {
+        if (scale !== 1) {
           const scaled = path.join(work, 'model.stl');
-          writeScaledStl(stlPath, scaled, job.settings.scalePct / 100);
+          writeScaledStl(stlPath, scaled, scale);
           stlPath = scaled;
         }
         for (let i = 0; i < copies; i++) args.push(stlPath);
@@ -482,6 +493,7 @@ export class Slicer {
 
 function friendlyError(s) {
   if (/outside|out of the build|exceed/i.test(s)) return 'The model doesn\'t fit on the bed at this scale. Try a smaller scale or fewer copies.';
+  if (/no object is fully inside/i.test(s)) return 'Part of the model hangs off the plate. Use Move to bring it back onto the plate, or press Center.';
   if (/empty layer|nothing to be sliced|no object/i.test(s)) return 'Nothing to slice. The model may be empty or too small at this scale.';
   return s.replace(/^\[error\]\s*/, '').slice(0, 300);
 }

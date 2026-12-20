@@ -9,6 +9,7 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import { Body, Button, Card, Field, Icon, Label, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
 import { BRAND_LABEL, client, normalizeUrl } from '@/lib/api';
+import { UpdateComputer } from '@/components/UpdateComputer';
 import { confirm } from '@/lib/confirm';
 import { usePrinters } from '@/lib/printers';
 import { CameraMode, ConnectionMode, useSettings } from '@/lib/settings';
@@ -98,6 +99,7 @@ export default function SettingsScreen() {
                 ) : (
                   <Body style={{ color: t.muted, fontSize: 13 }}>{host(settings.url)}</Body>
                 )}
+                <UpdateComputer />
                 <Button title="Connect again" icon="qr" kind="secondary" onPress={() => router.push('/pair')} />
               </View>
             ) : (
