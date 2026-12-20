@@ -13,6 +13,7 @@ import palette from '@/constants/Colors';
 import { FilamentProvider } from '@/lib/filamentState';
 import { PrintersProvider } from '@/lib/printers';
 import { SettingsProvider, useSettings } from '@/lib/settings';
+import '@/lib/noHoldSelect';
 
 export { ErrorBoundary } from 'expo-router';
 

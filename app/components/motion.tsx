@@ -197,7 +197,7 @@ export function HoldButton({
         <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: t.bad }, fill]} />
         <View style={styles.holdInner}>
           <Icon name={icon} size={15} color={holding ? '#fff' : t.bad} />
-          <Text style={[styles.pillText, { color: holding ? '#fff' : t.bad }]}>{holding ? holdingTitle : title}</Text>
+          <Text selectable={false} style={[styles.pillText, { color: holding ? '#fff' : t.bad }]}>{holding ? holdingTitle : title}</Text>
         </View>
       </Animated.View>
     </Pressable>

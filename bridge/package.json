@@ -1,6 +1,6 @@
 {
   "name": "centauri-anywhere-bridge",
-  "version": "1.7.1",
+  "version": "1.7.2",
   "description": "Home bridge for Centauri Anywhere: talks to Elegoo (SDCP) and Bambu Lab (MQTT) printers and serves a secure API for the app.",
   "type": "module",
   "main": "src/server.js",

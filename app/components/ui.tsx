@@ -1,8 +1,10 @@
 import { SymbolView } from 'expo-symbols';
 import type { ComponentProps, ReactNode } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, TextInputProps, TextStyle, View, ViewStyle } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, TextInput, TextInputProps, TextStyle, View, ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '@/constants/Colors';
+import Svg, { Path } from 'react-native-svg';
+import { iconPaths } from '@/lib/iconPaths';
 
 type SymbolName = ComponentProps<typeof SymbolView>['name'];
 
@@ -44,6 +46,14 @@ export const icons = {
 
 export function Icon({ name, size = 20, color }: { name: keyof typeof icons; size?: number; color?: string }) {
   const t = useTheme();
+  if (Platform.OS === 'web') {
+    const d = iconPaths[icons[name].web];
+    return (
+      <Svg width={size} height={size} viewBox="0 0 24 24" aria-hidden>
+        <Path d={d} fill={color || t.text} />
+      </Svg>
+    );
+  }
   return <SymbolView name={icons[name] as SymbolName} size={size} tintColor={color || t.text} />;
 }
 
