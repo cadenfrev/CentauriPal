@@ -7,12 +7,12 @@ import { WebFrame } from '@/components/WebFrame';
 import { useTheme } from '@/constants/Colors';
 import type { WebSource } from '@/lib/api';
 
-export type Viewer3DOpen = { model: string; slice?: string; scale?: number; color?: string; plateName?: string };
+export type Viewer3DOpen = { model: string; slice?: string; scale?: number; color?: string; plateName?: string; printer?: string };
 
 // The 3D view on a screen that scrolls. While a finger is on the model the
 // screen stops scrolling (onTouching), so dragging turns the model instead.
-export function Viewer3D({ source, message, height = 340, onTouching, open }: {
-  source: WebSource | null; message?: object; height?: number; onTouching?: (on: boolean) => void; open?: Viewer3DOpen;
+export function Viewer3D({ source, message, height = 340, onTouching, open, tools }: {
+  source: WebSource | null; message?: object; height?: number; onTouching?: (on: boolean) => void; open?: Viewer3DOpen; tools?: boolean;
 }) {
   const t = useTheme();
   return (
@@ -30,7 +30,7 @@ export function Viewer3D({ source, message, height = 340, onTouching, open }: {
           <PressScale onPress={() => router.push({ pathname: '/viewer3d', params: Object.fromEntries(Object.entries(open).filter(([, v]) => v != null).map(([k, v]) => [k, String(v)])) })}>
             <View style={[styles.full, { backgroundColor: t.track }]}>
               <Icon name="expand" size={13} color={t.text} />
-              <Text style={{ color: t.text, fontSize: 13, fontWeight: '600' }}>Full screen</Text>
+              <Text style={{ color: t.text, fontSize: 13, fontWeight: '600' }}>{tools ? 'Full screen and tools' : 'Full screen'}</Text>
             </View>
           </PressScale>
         </View>

@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { stlBounds } from './stl.js';
+import { stlBounds, triangleCount } from './stl.js';
+import { cleanAdvanced } from './advanced.js';
 
 export const PROJECT_STATUSES = ['active', 'later', 'done'];
 
@@ -31,6 +32,8 @@ function cleanSettings(prev, patch = {}) {
   if (patch.supports !== undefined && SUPPORTS.includes(patch.supports)) out.supports = patch.supports;
   if (patch.copies !== undefined) out.copies = Math.round(n(patch.copies, 1, 99) ?? out.copies);
   if (patch.notes !== undefined) out.notes = clean(patch.notes, 5000);
+  if (patch.advanced !== undefined) out.advanced = cleanAdvanced(out.advanced, patch.advanced);
+  else if (out.advanced) out.advanced = cleanAdvanced({}, out.advanced);
   return out;
 }
 
@@ -105,7 +108,7 @@ export class ProjectStore {
   remove(id) {
     const p = this.get(id);
     if (!p) return false;
-    for (const m of p.models) fs.rmSync(this.modelPath(m.id), { force: true });
+    for (const m of p.models) for (const f of [this.modelPath(m.id), this.originalPath(m.id), this.paintPath(m.id)]) fs.rmSync(f, { force: true });
     this.projects = this.projects.filter((x) => x.id !== id);
     this.save();
     return true;
@@ -155,6 +158,66 @@ export class ProjectStore {
     return path.join(this.modelsDir, modelId + '.stl');
   }
 
+  // The file as first uploaded, kept when the model is edited (rotated,
+  // cut, stretched) so it can be put back.
+  originalPath(modelId) { return this.modelPath(modelId).replace(/\.stl$/, '.orig.stl'); }
+  // Support painting: one byte per triangle (0 none, 1 enforce, 2 block).
+  paintPath(modelId) { return this.modelPath(modelId).replace(/\.stl$/, '.paint'); }
+
+  // Saves an edited mesh (binary STL) from the app. Painting is replaced
+  // with the one sent along, or cleared, since triangles have changed.
+  replaceMesh(modelId, stl, paint = null) {
+    const found = this.findModel(modelId);
+    if (!found) return null;
+    const file = this.modelPath(modelId);
+    if (!fs.existsSync(this.originalPath(modelId))) fs.copyFileSync(file, this.originalPath(modelId));
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, stl);
+    fs.renameSync(tmp, file);
+    this.savePaint(modelId, paint);
+    const m = found.model;
+    m.size = stl.length;
+    try { m.dims = stlBounds(file); } catch { m.dims = null; }
+    m.edited = true;
+    found.project.updatedAt = new Date().toISOString();
+    this.save();
+    return m;
+  }
+
+  restoreMesh(modelId) {
+    const found = this.findModel(modelId);
+    if (!found) return null;
+    const orig = this.originalPath(modelId);
+    if (fs.existsSync(orig)) {
+      fs.copyFileSync(orig, this.modelPath(modelId));
+      fs.rmSync(orig, { force: true });
+    }
+    this.savePaint(modelId, null);
+    const m = found.model;
+    m.size = fs.statSync(this.modelPath(modelId)).size;
+    try { m.dims = stlBounds(this.modelPath(modelId)); } catch { m.dims = null; }
+    delete m.edited;
+    delete m.painted;
+    this.save();
+    return m;
+  }
+
+  savePaint(modelId, paint) {
+    const found = this.findModel(modelId);
+    if (!found) return null;
+    const p = this.paintPath(modelId);
+    if (!paint || !paint.some((v) => v)) {
+      fs.rmSync(p, { force: true });
+      delete found.model.painted;
+    } else {
+      if (paint.length !== triangleCount(this.modelPath(modelId))) throw Object.assign(new Error('Painting does not match the model'), { status: 400 });
+      fs.writeFileSync(p, Buffer.from(paint.map((v) => (v === 1 || v === 2 ? v : 0))));
+      found.model.painted = true;
+    }
+    this.save();
+    return found.model;
+  }
+
   addModel(projectId, { id, name, size, dims, importedFrom = null }) {
     const p = this.get(projectId);
     if (!p) return null;
@@ -183,7 +246,7 @@ export class ProjectStore {
     const before = p.models.length;
     p.models = p.models.filter((m) => m.id !== modelId);
     if (p.models.length === before) return false;
-    fs.rmSync(this.modelPath(modelId), { force: true });
+    for (const f of [this.modelPath(modelId), this.originalPath(modelId), this.paintPath(modelId)]) fs.rmSync(f, { force: true });
     p.updatedAt = new Date().toISOString();
     this.save();
     return true;

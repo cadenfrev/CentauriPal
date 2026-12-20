@@ -146,7 +146,16 @@ Open an STL in a project, pick the printer, tap **Slice**. The bridge slices it 
 
 ### 3D preview
 
-The model and the sliced result show in 3D on the printer's build plate, drawn to scale (256 × 256 mm with a 10 mm grid and the full print space outlined), so you can see how much room a part takes. Drag to turn, pinch to zoom, two fingers to move, double-tap to jump between the whole plate and a close-up. After slicing, switch between **Sliced** and **Model** and drag the layer slider to see the print build up. **Full screen** opens it on its own screen.
+The model and the sliced result show in 3D on the printer's build plate, drawn to scale (256 × 256 mm with a 10 mm grid and the full print space outlined), so you can see how much room a part takes. Drag to turn, pinch to zoom, two fingers to move, double-tap to jump between the whole plate and a close-up. After slicing, switch between **Sliced** and **Model** and drag the layer slider to see the print build up. **Full screen and tools** opens it on its own screen, where turning the phone sideways is allowed.
+
+### Slicer tools (full screen)
+
+Tap **☰ Tools** in full screen. It's a side bar when the phone is sideways and a sheet from the bottom when it's upright, with the model in the rest of the screen.
+
+- **Settings:** layer height, infill, supports and copies, plus about 40 OrcaSlicer settings: walls, top and bottom layers, infill and top patterns, seam, wall generator, ironing, fuzzy skin, vase mode, first layer, elephant foot, support type, style, angle, gap and interface, brim, skirt, speeds, nozzle and bed temperatures, fan, flow ratio and retraction. Anything you don't change keeps the printer profile's value, shown under each setting.
+- **Edit:** rotate 90° on any axis, lay flat by tapping a side, scale, stretch along one axis, and cut across, left/right or front/back (keep one piece or both; the second piece is added to the project). Undo, and **Original** puts back the uploaded file.
+- **Supports:** paint where supports must go (green) or must not (red) with a brush, or paint every overhang steeper than an angle in one tap. With supports set to None, only painted spots get support. The painting goes to OrcaSlicer in a 3MF.
+- **Slice** saves your changes and slices; the result shows in 3D with time and filament.
 
 ## Alerts and print watch
 

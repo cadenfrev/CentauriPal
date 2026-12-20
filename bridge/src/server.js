@@ -7,12 +7,13 @@ import Busboy from 'busboy';
 import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { discover } from './sdcp.js';
-import { ProjectStore } from './store.js';
+import { DEFAULT_SETTINGS, ProjectStore } from './store.js';
 import { stlBounds } from './stl.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
 import { orcaHome, Slicer, thinPreview } from './slicer.js';
+import { ADVANCED } from './advanced.js';
 import { Watcher } from './watch.js';
 import QRCode from 'qrcode';
 import { OrcaInstaller } from './orcaInstall.js';
@@ -113,6 +114,17 @@ const cors = {
   'Access-Control-Allow-Headers': 'Authorization, Content-Type',
   'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
 };
+
+async function readBody(req, max) {
+  let size = 0;
+  const chunks = [];
+  for await (const c of req) {
+    size += c.length;
+    if (size > max) throw Object.assign(new Error('body too large'), { status: 413 });
+    chunks.push(c);
+  }
+  return Buffer.concat(chunks);
+}
 
 async function readJson(req, max = 1_000_000) {
   let size = 0;
@@ -247,6 +259,39 @@ async function handleApi(req, res, url) {
   }
 
   if (a === 'slicer' && !b && m === 'GET') return send(res, 200, slicer.available());
+  // The extra settings the app can change, with this printer's own values.
+  if (a === 'slicer' && b === 'options' && m === 'GET') {
+    const found = url.searchParams.get('modelId') ? store.findModel(url.searchParams.get('modelId')) : null;
+    const printer = registry.get(url.searchParams.get('printerId')) || registry.first();
+    let defaults = {};
+    try { if (printer) defaults = slicer.defaults(printer.brand, { ...(found?.model.settings || DEFAULT_SETTINGS), advanced: {} }); } catch { /* no slicer */ }
+    return send(res, 200, { options: ADVANCED, defaults, values: found?.model.settings.advanced || {}, printer: printer ? { id: printer.id, name: printer.name, brand: printer.brand } : null });
+  }
+
+  // Edited mesh from the 3D editor (binary STL body), and support painting.
+  if (a === 'models' && b && c === 'mesh') {
+    if (!store.findModel(b)) return send(res, 404, { error: 'model not found' });
+    if (m === 'PUT') {
+      const body = await readBody(req, config.maxUploadMb * 1024 * 1024);
+      const count = body.length >= 84 ? body.readUInt32LE(80) : -1;
+      if (count <= 0 || 84 + count * 50 !== body.length) return send(res, 400, { error: 'Expected a binary STL' });
+      const model = store.replaceMesh(b, body, null);
+      return send(res, 200, { model, projectId: store.findModel(b).project.id });
+    }
+    if (m === 'DELETE') return send(res, 200, { model: store.restoreMesh(b) });
+  }
+  if (a === 'models' && b && c === 'paint') {
+    if (!store.findModel(b)) return send(res, 404, { error: 'model not found' });
+    const file = store.paintPath(b);
+    if (m === 'GET') {
+      if (!fs.existsSync(file)) { res.writeHead(204); return res.end(); }
+      return serveFile(res, file, 'no-store');
+    }
+    if (m === 'PUT') {
+      const body = await readBody(req, 50 * 1024 * 1024);
+      return send(res, 200, { model: store.savePaint(b, new Uint8Array(body)) });
+    }
+  }
 
   if (a === 'alerts') {
     if (!b && m === 'GET') return send(res, 200, watcher.snapshot());
@@ -272,7 +317,7 @@ async function handleApi(req, res, url) {
     const body = await readJson(req);
     const printer = registry.get(body.printerId) || registry.first();
     if (!printer) return send(res, 400, { error: 'Add a printer first' });
-    const job = slicer.start({ stlPath: store.modelPath(b), model: found.model, projectId: found.project.id, printer });
+    const job = slicer.start({ stlPath: store.modelPath(b), paintPath: store.paintPath(b), model: found.model, projectId: found.project.id, printer });
     return send(res, 202, job);
   }
 
@@ -356,7 +401,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '1.6.2',
+    version: '1.7.0',
   };
 }
 
@@ -484,7 +529,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.6.2', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.7.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.

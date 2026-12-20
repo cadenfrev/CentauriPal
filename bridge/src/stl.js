@@ -53,3 +53,31 @@ export function writeScaledStl(src, dest, factor) {
   tris.forEach((t, i) => { for (let k = 0; k < 9; k++) out.writeFloatLE(t[k], 84 + i * 50 + 12 + k * 4); });
   fs.writeFileSync(dest, out);
 }
+
+// All triangles of an STL as a flat Float32Array (9 numbers each), in file
+// order, the same order the app's viewer uses for painting.
+export function readTriangles(file) {
+  const buf = fs.readFileSync(file);
+  const count = buf.length >= 84 ? buf.readUInt32LE(80) : 0;
+  if (buf.length >= 84 && 84 + count * 50 === buf.length) {
+    const out = new Float32Array(count * 9);
+    for (let i = 0; i < count; i++) {
+      const o = 84 + i * 50 + 12;
+      for (let k = 0; k < 9; k++) out[i * 9 + k] = buf.readFloatLE(o + k * 4);
+    }
+    return out;
+  }
+  const vals = [];
+  const re = /vertex\s+(\S+)\s+(\S+)\s+(\S+)/g;
+  const text = buf.toString('latin1');
+  let m;
+  while ((m = re.exec(text))) vals.push(+m[1], +m[2], +m[3]);
+  return new Float32Array(vals.slice(0, Math.floor(vals.length / 9) * 9));
+}
+
+export function triangleCount(file) {
+  const buf = fs.readFileSync(file);
+  const count = buf.length >= 84 ? buf.readUInt32LE(80) : 0;
+  if (buf.length >= 84 && 84 + count * 50 === buf.length) return count;
+  return Math.floor((buf.toString('latin1').match(/vertex\s/g) || []).length / 3);
+}

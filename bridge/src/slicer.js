@@ -9,7 +9,9 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { writeScaledStl } from './stl.js';
+import { readTriangles, writeScaledStl } from './stl.js';
+import { write3mf } from './threemf.js';
+import { advancedDefaults, applyAdvanced } from './advanced.js';
 
 // ---------- finding OrcaSlicer ----------
 
@@ -153,7 +155,7 @@ function pickProcess(m, byName, layerHeight) {
 }
 
 // Build the three flat profile files for a slice.
-export function buildProfiles(profilesDir, brand, settings) {
+export function buildProfiles(profilesDir, brand, settings, opts = {}) {
   const m = MACHINES[brand];
   if (!m) throw new Error(`Slicing isn't set up for ${brand} printers yet`);
   const byName = indexVendor(profilesDir, m.vendor);
@@ -173,7 +175,7 @@ export function buildProfiles(profilesDir, brand, settings) {
     proc.enable_support = '0';
   } else {
     proc.enable_support = '1';
-    proc.support_type = 'tree(auto)';
+    proc.support_type = settings.advanced?.support_type && !/manual/.test(settings.advanced.support_type) ? settings.advanced.support_type : 'tree(auto)';
     proc.support_on_build_plate_only = settings.supports === 'bed' ? '1' : '0';
   }
   machine.printer_settings_id = machine.name;
@@ -184,6 +186,16 @@ export function buildProfiles(profilesDir, brand, settings) {
   }
   proc.print_settings_id = proc.name;
   filament.filament_settings_id = [filament.name];
+  const out = { machine, process: proc, filament };
+  applyAdvanced(out, settings.advanced);
+  // Painted support enforcers: make sure supports are on to use them. With
+  // supports otherwise off, only the painted spots get support.
+  if (opts.paintedEnforcers && settings.supports === 'none') {
+    proc.enable_support = '1';
+    proc.support_type = /normal/.test(proc.support_type || '') ? 'normal(manual)' : 'tree(manual)';
+  } else if (settings.supports !== 'none' && settings.advanced?.support_type) {
+    proc.support_type = settings.advanced.support_type;
+  }
   return { machine, process: proc, filament, names: { process: processName, filament: fil.name, exactFilament: fil.exact } };
 }
 
@@ -323,6 +335,12 @@ export class Slicer {
     if (!this.orca) this.refresh();
   }
 
+  // This printer's own values for the extra settings, for the app to show.
+  defaults(brand, settings) {
+    if (!this.orca) return {};
+    return advancedDefaults(buildProfiles(this.orca.profiles, brand, settings));
+  }
+
   // Looks again, e.g. after OrcaSlicer was installed while the bridge ran.
   refresh() {
     this.orca = findOrca(process.env, [path.join(orcaHome(this.dataDir), process.platform === 'win32' ? 'orca-slicer.exe' : 'bin/orca-slicer')]);
@@ -356,7 +374,7 @@ export class Slicer {
   previewPath(job) { return path.join(this.dir, `${job.id}.preview.json`); }
 
   // Queue a slice. Returns the job straight away; it fills in as it runs.
-  start({ stlPath, model, projectId, printer }) {
+  start({ stlPath, model, projectId, printer, paintPath = null }) {
     if (!this.orca) throw Object.assign(new Error(this.available().reason), { status: 501 });
     const brand = printer.brand;
     if (!MACHINES[brand]) throw Object.assign(new Error(`Slicing isn't set up for ${brand} printers yet`), { status: 400 });
@@ -374,15 +392,19 @@ export class Slicer {
     };
     this.jobs.push(job);
     this.save();
-    this.queue = this.queue.then(() => this.#slice(job, stlPath)).catch(() => {});
+    this.queue = this.queue.then(() => this.#slice(job, stlPath, paintPath)).catch(() => {});
     return job;
   }
 
-  async #slice(job, stlPath) {
+  async #slice(job, stlPath, paintPath = null) {
     const work = fs.mkdtempSync(path.join(os.tmpdir(), 'slice-'));
     try {
       job.state = 'slicing'; job.message = 'Preparing profiles'; job.progress = 0.05;
-      const prof = buildProfiles(this.orca.profiles, job.brand, job.settings);
+      let paint = null;
+      try { if (paintPath && fs.existsSync(paintPath)) paint = new Uint8Array(fs.readFileSync(paintPath)); } catch { /* none */ }
+      if (paint && !paint.some((v) => v)) paint = null;
+      job.painted = !!paint;
+      const prof = buildProfiles(this.orca.profiles, job.brand, job.settings, { paintedEnforcers: !!paint && paint.includes(1) });
       job.profiles = prof.names;
       const files = {};
       for (const k of ['machine', 'process', 'filament']) {
@@ -399,13 +421,22 @@ export class Slicer {
         '--arrange', '1',
         '--outputdir', outDir,
       ];
-      if (job.settings.scalePct && job.settings.scalePct !== 100) {
-        const scaled = path.join(work, 'model.stl');
-        writeScaledStl(stlPath, scaled, job.settings.scalePct / 100);
-        stlPath = scaled;
-      }
       if (job.output === '3mf') args.push('--export-3mf', 'plate.gcode.3mf');
-      for (let i = 0; i < copies; i++) args.push(stlPath);
+      if (paint) {
+        // Painted supports travel in a 3MF; copies go in as separate objects.
+        const tris = readTriangles(stlPath);
+        if (paint.length !== tris.length / 9) throw new Error('The support painting no longer matches this model. Open it in full screen and paint again.');
+        const mf = path.join(work, 'model.3mf');
+        write3mf(mf, tris, paint, { copies, scale: (job.settings.scalePct || 100) / 100, name: job.modelName });
+        args.push(mf);
+      } else {
+        if (job.settings.scalePct && job.settings.scalePct !== 100) {
+          const scaled = path.join(work, 'model.stl');
+          writeScaledStl(stlPath, scaled, job.settings.scalePct / 100);
+          stlPath = scaled;
+        }
+        for (let i = 0; i < copies; i++) args.push(stlPath);
+      }
       job.message = 'Slicing'; job.progress = 0.15;
       const { code, tail } = await run(this.orca.bin, args, {
         onLine: (l) => { if (/slicing|gcode|export/i.test(l)) job.progress = Math.min(0.9, job.progress + 0.02); },

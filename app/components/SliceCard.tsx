@@ -155,7 +155,7 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
           {job?.state === 'done' && !stale ? (
             <View style={{ gap: 10 }}>
               <View style={[styles.previewBox, { backgroundColor: t.background, borderColor: t.border }]}>
-                <Viewer3D source={view} height={300} onTouching={onTouching} open={{ model: modelId, slice: job.id, color, plateName: printerName }} />
+                <Viewer3D source={view} height={300} onTouching={onTouching} tools open={{ model: modelId, slice: job.id, color, plateName: printerName, printer: job.printerId }} />
               </View>
               <View style={styles.stats}>
                 <Stat label="Print time" value={s?.seconds ? duration(s.seconds) : '–'} />

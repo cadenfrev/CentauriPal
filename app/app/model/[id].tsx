@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
@@ -34,8 +34,17 @@ export default function ModelScreen() {
   const pending = useRef<Partial<ModelSettings>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [ready, setReady] = useState(false);
+  const [viewerTick, setViewerTick] = useState(0);
   const [touching, setTouching] = useState(false);
-  const viewer = useWebSource(api && id && ready && initial.current ? () => api.viewerSource(String(id), t.scheme, initial.current!) : null, [api, id, ready, t.scheme]);
+  const viewer = useWebSource(api && id && ready && initial.current ? () => api.viewerSource(String(id), t.scheme, initial.current!).then((v) => (v.uri ? { ...v, uri: `${v.uri}&v=${viewerTick}` } : v)) : null, [api, id, ready, t.scheme, viewerTick]);
+
+  // Coming back from the full-screen slicer: pick up what changed there.
+  const [focusTick, setFocusTick] = useState(0);
+  const firstFocus = useRef(true);
+  useFocusEffect(useCallback(() => {
+    if (firstFocus.current) { firstFocus.current = false; return; }
+    setFocusTick((n) => n + 1);
+  }, []));
 
   useEffect(() => {
     if (!api || !id) return;
@@ -46,9 +55,10 @@ export default function ModelScreen() {
         setProjectId(r.projectId);
         setSettings(r.model.settings);
         setReady(true);
+        if (focusTick) setViewerTick((n) => n + 1);
       })
       .catch((e) => setError(e.message));
-  }, [api, id]);
+  }, [api, id, focusTick]);
 
   const flush = useCallback(async () => {
     if (!api || !projectId || !id) return;
@@ -107,6 +117,7 @@ export default function ModelScreen() {
               message={s ? { scale: s.scalePct, color: s.color } : undefined}
               onTouching={setTouching}
               open={{ model: String(id), scale: s?.scalePct, color: s?.color }}
+              tools={!!api.extras}
             />
           ) : (
             <View style={[styles.viewer, styles.center]}><ActivityIndicator color={t.muted} /></View>
@@ -164,7 +175,7 @@ export default function ModelScreen() {
               </View>
             </Card>
 
-            <SliceCard modelId={String(id)} color={s.color} onTouching={setTouching} beforeSlice={async () => { clearTimeout(timer.current); await flush(); }} />
+            <SliceCard key={focusTick} modelId={String(id)} color={s.color} onTouching={setTouching} beforeSlice={async () => { clearTimeout(timer.current); await flush(); }} />
 
             <Card>
               <Label>Notes for this part</Label>

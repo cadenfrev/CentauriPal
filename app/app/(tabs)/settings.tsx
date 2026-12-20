@@ -232,7 +232,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.6.2</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.7.0</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
