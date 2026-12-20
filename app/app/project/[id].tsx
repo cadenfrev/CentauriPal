@@ -65,8 +65,10 @@ export default function ProjectScreen() {
 
   const pickAndUpload = async () => {
     const res = await DocumentPicker.getDocumentAsync({
-      // Many phones don't know an STL MIME type, so allow any file and check the name.
-      type: Platform.OS === 'web' ? ['.stl', 'model/stl', 'application/sla'] : '*/*',
+      // Phones (iPhone Files especially) don't know an STL type and grey the
+      // files out when the picker asks for one, so allow any file and check
+      // the name afterwards.
+      type: '*/*',
       multiple: true,
       copyToCacheDirectory: true,
     });

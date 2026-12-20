@@ -2,7 +2,7 @@
   "expo": {
     "name": "Centauri Anywhere",
     "slug": "centauri-anywhere",
-    "version": "1.7.4",
+    "version": "1.7.5",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "centaurianywhere",
@@ -27,7 +27,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 16
+      "versionCode": 17
     },
     "web": {
       "bundler": "metro",
