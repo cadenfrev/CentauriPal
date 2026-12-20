@@ -18,13 +18,31 @@ The printer only talks on your home network, so something at home has to relay f
 ### Two ways to connect
 
 - **Home Wi-Fi only (no setup):** in the Android app, open Settings, choose **Home Wi-Fi only** and tap **Search my network**. The app finds the printer and talks to it directly. You don't need a bridge or Tailscale. It only works while your phone is on the same Wi-Fi as the printer, and projects are kept on that phone. The first time you open a 3D preview in this mode, it needs internet to load the 3D viewer.
-- **Anywhere:** set up the bridge below. It works from any network, and projects are shared between all your phones and the web version.
+- **Anywhere:** set up the bridge on your computer below (one double-click on Windows). It works from any network, and projects are shared between all your phones and the web version.
 
 You can switch between them in Settings at any time.
 
 ---
 
-## 1. Start the bridge at home
+## 1. Set up your home computer
+
+### Windows (one double-click)
+
+1. Download `CentauriAnywhere-Windows.zip` and unzip it.
+2. Double-click **Install Centauri Anywhere.cmd**. No admin rights and no PowerShell needed. It brings its own copy of Node.js, offers to download OrcaSlicer for slicing, and makes the bridge start by itself when you sign in.
+3. A setup page opens in your browser (`http://localhost:8787/setup`, also on the desktop shortcut **Centauri Anywhere setup**). It shows a QR code, a 6-digit code, and whether your printers, slicer and away-from-home access are working.
+
+Everything goes in `%LOCALAPPDATA%\CentauriAnywhere`. The log is `bridge.log` there. To remove it, run `Uninstall.cmd` in that folder.
+
+### Connect your phone
+
+In the app, tap **Connect to my computer**, then **Scan QR code** (or type the 6 digits). On iPhone you can also just point the Camera app at the QR code. That's all: no address or token to type.
+
+The code works once, for 10 minutes, and only while the setup page is open. Five wrong guesses throw it away, and pairing stops for an hour after 20 wrong guesses, so it's safe even though the bridge is on the internet. The setup page itself only opens on the computer running the bridge.
+
+After pairing, the Android app uses the computer's home address while you're on your Wi-Fi and its internet address when you're away. It switches by itself.
+
+### Mac, Linux or Docker
 
 You need Node.js 20 or newer (or Docker).
 
@@ -34,62 +52,30 @@ npm install
 npm start
 ```
 
-On first start it prints something like:
+Then open `http://localhost:8787/setup` on that computer and connect your phone as above. It finds an Elegoo printer by itself; you can add others in the app.
 
-```
-Centauri Anywhere bridge listening on http://0.0.0.0:8787
-Access token: 3kq9...        <- you'll type this into the app
-[printer] found Centauri Carbon at 192.168.1.50
-```
-
-It finds the printer by itself. If it doesn't, give it the printer's IP (shown on the printer under network settings):
-
-```bash
-PRINTER_IP=192.168.1.50 npm start
-```
-
-**With Docker:** `docker compose up -d` in `bridge/` (uses host networking so discovery works). The token is saved in `bridge/data/access-token.txt`.
-
-**Keep it running after reboots:** use Docker's `restart: unless-stopped` (already set), or a systemd service / `pm2 start src/server.js --name centauri`.
+**With Docker:** `docker compose up -d` in `bridge/` (uses host networking so discovery works). Open the setup page on the host.
 
 Settings (environment variables, all optional):
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `PRINTER_IP` | discovered | Printer address |
-| `ACCESS_TOKEN` | generated | Token the app must send |
+| `ACCESS_TOKEN` | generated | Token the app sends (pairing hands it over for you) |
 | `PORT` | `8787` | Bridge port |
 | `DATA_DIR` | `bridge/data` | Where projects and STLs are kept |
 | `CAMERA_URL` | from printer, else `http://PRINTER_IP:3031/video` | Override the camera stream |
 | `MAX_UPLOAD_MB` | `200` | Biggest STL you can upload |
 | `ORCA_SLICER` | found automatically | Path to the OrcaSlicer program, for slicing |
+| `PUBLIC_URL` | from Tailscale | Your bridge's internet address, if you use something other than Tailscale Funnel |
 
-## 2. Reach the bridge from anywhere
+## 2. Use it away from home
 
-Don't open a port on your router for this. Use one of these:
+Install Tailscale on the **computer only** (https://tailscale.com/download) and sign in. Nothing goes on your phone. Then press **Turn on** next to "Away from home" on the setup page. That runs `tailscale funnel --bg 8787`, which gives the bridge an address like `https://my-pc.tail1234.ts.net`. The first time, Tailscale asks you to approve Funnel in a browser tab.
 
-### Option A: Tailscale (recommended, free, about 5 minutes)
+If you paired before turning it on, tap **Connect again** in the app's Settings so the phone learns the new address.
 
-1. Install Tailscale on the bridge computer and sign in: https://tailscale.com/download
-2. Install the Tailscale app on each phone and sign in with the same account.
-3. On the bridge computer, give it an HTTPS address:
-   ```bash
-   sudo tailscale serve --bg 8787
-   ```
-   It prints an address like `https://printer-pi.tail1234.ts.net`. That's your **bridge address**.
-
-When Tailscale is on, your phone reaches the bridge from any Wi-Fi or cellular network.
-
-### Option B: Cloudflare Tunnel (no app on the phone, needs a domain on Cloudflare)
-
-```bash
-cloudflared tunnel login
-cloudflared tunnel create centauri
-cloudflared tunnel route dns centauri printer.yourdomain.com
-cloudflared tunnel run --url http://localhost:8787 centauri
-```
-
-Your bridge address is `https://printer.yourdomain.com`. It's on the public internet, protected by the token, and the bridge locks out an address for 10 minutes after 10 wrong tokens. For extra safety, add Cloudflare Access in front of it.
+Prefer Cloudflare Tunnel? Point it at `http://localhost:8787` and start the bridge with `PUBLIC_URL=https://printer.yourdomain.com`.
 
 ## 3. Put the app on your phones
 
@@ -206,6 +192,8 @@ cd app && npm run build:web
 | Method and path | What it does |
 | --- | --- |
 | `GET /api/health` | No token needed. Checks the bridge is up |
+| `POST /api/pair` | No token needed. `{code}` from the setup page, returns the token and the bridge addresses |
+| `GET /setup` | Setup page with QR code. Only from the computer itself |
 | `GET/POST /api/printers` | All printers with their status, or add one `{ brand, name, ip, model, serial, accessCode }` |
 | `GET /api/printers/discover` | Search the network for Elegoo and Bambu printers |
 | `GET/PATCH/DELETE /api/printers/:id` | One printer (an empty access code on PATCH keeps the saved one) |

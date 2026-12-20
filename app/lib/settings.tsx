@@ -1,8 +1,9 @@
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { client, Client, normalizeUrl } from './api';
 import { localClient } from './local';
 import { Appearance, AppearanceContext } from './appearance';
+import { isBridge, Paired } from './pair';
 import { loadValue, saveValue } from './storage';
 
 export type CameraMode = 'live' | 'snapshot';
@@ -21,6 +22,12 @@ type Settings = {
   setAppearance: (a: Appearance) => Promise<void>;
   api: Client | null;
   save: (s: { url: string; token: string }) => Promise<void>;
+  // Paired with the setup page: home address, public address, and which one is in use.
+  lanUrl: string;
+  publicUrl: string;
+  via: 'home' | 'away' | null;
+  applyPairing: (p: Paired) => Promise<void>;
+  recheckRoute: () => void;
   setCameraMode: (m: CameraMode) => Promise<void>;
   forget: () => Promise<void>;
 };
@@ -44,10 +51,15 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const [appearance, setAppearanceState] = useState<Appearance>('system');
   const [mode, setModeState] = useState<ConnectionMode>('bridge');
   const [printerIp, setPrinterIp] = useState('');
+  const [lanUrl, setLanUrl] = useState('');
+  const [publicUrl, setPublicUrl] = useState('');
+  const [routeTick, setRouteTick] = useState(0);
 
   useEffect(() => {
     (async () => {
-      const [u, t, m, a, md, ip] = await Promise.all([loadValue('bridgeUrl'), loadValue('bridgeToken'), loadValue('cameraMode'), loadValue('appearance'), loadValue('connectionMode'), loadValue('printerIp')]);
+      const [u, t, m, a, md, ip, lan, pub] = await Promise.all([loadValue('bridgeUrl'), loadValue('bridgeToken'), loadValue('cameraMode'), loadValue('appearance'), loadValue('connectionMode'), loadValue('printerIp'), loadValue('bridgeLan'), loadValue('bridgePublic')]);
+      setLanUrl(lan || '');
+      setPublicUrl(pub || '');
       setUrl(u || defaultUrl());
       setToken(t || '');
       if (m === 'snapshot' || m === 'live') setMode(m);
@@ -61,10 +73,50 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   const save = useCallback(async (s: { url: string; token: string }) => {
     const u = normalizeUrl(s.url);
     const t = s.token.trim();
-    await Promise.all([saveValue('bridgeUrl', u), saveValue('bridgeToken', t)]);
+    // Typed in by hand (Advanced): that one address is used everywhere.
+    await Promise.all([saveValue('bridgeUrl', u), saveValue('bridgeToken', t), saveValue('bridgeLan', null), saveValue('bridgePublic', null)]);
     setUrl(u);
     setToken(t);
+    setLanUrl('');
+    setPublicUrl('');
   }, []);
+
+  const applyPairing = useCallback(async (p: Paired) => {
+    await Promise.all([
+      saveValue('bridgeUrl', p.using), saveValue('bridgeToken', p.token),
+      saveValue('bridgeLan', p.lanUrl), saveValue('bridgePublic', p.publicUrl),
+      saveValue('connectionMode', 'bridge'),
+    ]);
+    setLanUrl(p.lanUrl || '');
+    setPublicUrl(p.publicUrl || '');
+    setToken(p.token);
+    setUrl(p.using);
+    setModeState('bridge');
+  }, []);
+
+  const recheckRoute = useCallback(() => setRouteTick((n) => n + 1), []);
+
+  // Home or away: use the computer's home address while it answers (faster,
+  // and works without internet), otherwise its Tailscale Funnel address.
+  // Checked at start, whenever the app comes back to the front, and every
+  // couple of minutes. The web app always uses the address it was opened from.
+  useEffect(() => {
+    if (Platform.OS === 'web' || mode !== 'bridge' || !token || !lanUrl || !publicUrl) return;
+    let alive = true;
+    const pick = async () => {
+      const home = await isBridge(lanUrl, 1500);
+      if (!alive) return;
+      const want = home ? lanUrl : publicUrl;
+      setUrl((cur) => {
+        if (cur !== want) saveValue('bridgeUrl', want);
+        return want;
+      });
+    };
+    pick();
+    const sub = AppState.addEventListener('change', (st) => { if (st === 'active') pick(); });
+    const timer = setInterval(pick, 120_000);
+    return () => { alive = false; sub.remove(); clearInterval(timer); };
+  }, [mode, token, lanUrl, publicUrl, routeTick]);
 
   const setCameraMode = useCallback(async (m: CameraMode) => {
     await saveValue('cameraMode', m);
@@ -90,9 +142,11 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const forget = useCallback(async () => {
-    await Promise.all([saveValue('bridgeUrl', null), saveValue('bridgeToken', null), saveValue('printerIp', null), saveValue('connectionMode', null)]);
+    await Promise.all([saveValue('bridgeUrl', null), saveValue('bridgeToken', null), saveValue('bridgeLan', null), saveValue('bridgePublic', null), saveValue('printerIp', null), saveValue('connectionMode', null)]);
     setUrl(defaultUrl());
     setToken('');
+    setLanUrl('');
+    setPublicUrl('');
     setPrinterIp('');
     setModeState('bridge');
   }, []);
@@ -102,8 +156,10 @@ export function SettingsProvider({ children }: { children: ReactNode }) {
     return url && token ? client({ url, token }) : null;
   }, [mode, printerIp, url, token]);
 
+  const via: Settings['via'] = mode !== 'bridge' || !url ? null : lanUrl && url === lanUrl ? 'home' : publicUrl && url === publicUrl ? 'away' : null;
+
   return (
-    <Ctx.Provider value={{ ready, url, token, cameraMode, appearance, setAppearance, mode, printerIp, connectLocal, setConnectionMode, api, save, setCameraMode, forget }}>
+    <Ctx.Provider value={{ ready, url, token, cameraMode, appearance, setAppearance, mode, printerIp, connectLocal, setConnectionMode, api, save, setCameraMode, forget, lanUrl, publicUrl, via, applyPairing, recheckRoute }}>
       <AppearanceContext.Provider value={appearance}>{children}</AppearanceContext.Provider>
     </Ctx.Provider>
   );

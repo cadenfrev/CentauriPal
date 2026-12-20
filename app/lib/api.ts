@@ -339,7 +339,7 @@ export function client(conn: Connection): Client {
         },
       });
     } catch (e: any) {
-      throw new ApiError(e?.name === 'AbortError' ? 'The bridge took too long to answer.' : 'Could not reach the bridge. Check the address and that you are on your VPN or tunnel.', 0);
+      throw new ApiError(e?.name === 'AbortError' ? 'Your computer took too long to answer.' : 'Could not reach your computer. Check that it is on and Centauri Anywhere is running there.', 0);
     } finally {
       clearTimeout(timer);
     }
@@ -347,7 +347,7 @@ export function client(conn: Connection): Client {
     let body: any = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = text; }
     if (!res.ok) {
-      const msg = res.status === 401 ? 'The access token is wrong.' : body?.error || `Request failed (${res.status})`;
+      const msg = res.status === 401 ? 'This phone is no longer connected. Open Settings and tap Connect again.' : body?.error || `Request failed (${res.status})`;
       throw new ApiError(msg, res.status);
     }
     return body as T;

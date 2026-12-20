@@ -36,6 +36,10 @@ export const icons = {
   layers: { ios: 'square.3.layers.3d', android: 'layers', web: 'layers' },
   eye: { ios: 'eye.fill', android: 'visibility', web: 'visibility' },
   warning: { ios: 'exclamationmark.triangle.fill', android: 'warning', web: 'warning' },
+  qr: { ios: 'qrcode.viewfinder', android: 'qr_code_scanner', web: 'qr_code_scanner' },
+  computer: { ios: 'desktopcomputer', android: 'computer', web: 'computer' },
+  wifi: { ios: 'wifi', android: 'wifi', web: 'wifi' },
+  globe: { ios: 'globe', android: 'public', web: 'public' },
 } satisfies Record<string, SymbolName>;
 
 export function Icon({ name, size = 20, color }: { name: keyof typeof icons; size?: number; color?: string }) {

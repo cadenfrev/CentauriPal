@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { dash } from '@/components/dashboard';
 import { FadeIn, Pill, PillTabs, PressScale, Skeleton } from '@/components/motion';
@@ -35,8 +35,11 @@ export default function HomeScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: t.background, paddingHorizontal: 20 }}>
         <ScreenHeader eyebrow="Centauri Anywhere" title="Connect your printers" />
-        <Empty title="Not connected yet" body="Find your printer on your home Wi-Fi, or connect to your bridge to watch all your printers from anywhere.">
-          <Pill title="Open Settings" icon="gear" onPress={() => router.push('/settings')} style={{ marginTop: 8 }} />
+        <Empty title="Not connected yet" body="Connect to the Centauri Anywhere helper on your computer to watch your printers from anywhere.">
+          <Pill title="Connect to my computer" icon="computer" onPress={() => router.push('/pair')} style={{ marginTop: 8 }} />
+          {Platform.OS !== 'web' ? (
+            <Pill title="Home Wi-Fi only, no computer" icon="wifi" kind="soft" onPress={() => router.push('/settings')} style={{ marginTop: 4 }} />
+          ) : null}
         </Empty>
       </View>
     );

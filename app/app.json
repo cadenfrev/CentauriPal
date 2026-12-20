@@ -2,7 +2,7 @@
   "expo": {
     "name": "Centauri Anywhere",
     "slug": "centauri-anywhere",
-    "version": "1.5.1",
+    "version": "1.6.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": "centaurianywhere",
@@ -27,7 +27,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 8
+      "versionCode": 9
     },
     "web": {
       "bundler": "metro",
@@ -61,6 +61,15 @@
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
           "backgroundColor": "#0f1115"
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Scan the QR code on your computer to connect.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false,
+          "barcodeScannerEnabled": true
         }
       ]
     ],

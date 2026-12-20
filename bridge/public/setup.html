@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Centauri Anywhere</title>
+<style>
+  :root { --bg:#eef0f3; --card:#fff; --text:#0b0d12; --muted:#8a8f98; --border:#e6e8ec; --good:#16a34a; --bad:#e5484d; --warn:#d97706; --ink:#0b0d12; --onink:#fff; --track:#eef0f3; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#08090c; --card:#121419; --text:#f3f4f6; --muted:#868c96; --border:#1e2128; --good:#4ade80; --bad:#ff6b6b; --warn:#fbbf24; --ink:#f3f4f6; --onink:#08090c; --track:#1b1e24; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 36px 20px 60px; }
+  h1 { font-size: 30px; letter-spacing: -0.02em; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .grid { display: grid; grid-template-columns: 1.1fr 1fr; gap: 16px; }
+  @media (max-width: 720px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 24px; padding: 22px; }
+  .label { color: var(--muted); font-size: 13px; font-weight: 600; letter-spacing: .02em; margin-bottom: 10px; }
+  .qr { background: #fff; border-radius: 18px; padding: 14px; width: 100%; max-width: 300px; aspect-ratio: 1; margin: 6px auto 14px; }
+  .qr svg { width: 100%; height: 100%; display: block; }
+  .code { font: 700 46px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; letter-spacing: .12em; text-align: center; margin: 6px 0 4px; }
+  .center { text-align: center; }
+  .steps { margin: 0; padding-left: 20px; }
+  .steps li { margin: 6px 0; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); }
+  .row:first-of-type { border-top: 0; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .grow { flex: 1; min-width: 0; }
+  .small { font-size: 13px; color: var(--muted); }
+  button { appearance: none; border: 0; background: var(--ink); color: var(--onink); font: 600 14px/1 inherit; font-family: inherit; height: 40px; padding: 0 18px; border-radius: 20px; cursor: pointer; }
+  button.soft { background: var(--track); color: var(--text); }
+  button:disabled { opacity: .5; cursor: default; }
+  a { color: inherit; }
+  .ok { color: var(--good); font-weight: 600; }
+  code { background: var(--track); padding: 2px 6px; border-radius: 6px; font-size: 13px; word-break: break-all; }
+  .banner { display:none; background: var(--good); color: #fff; padding: 12px 16px; border-radius: 16px; margin-bottom: 16px; font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Centauri Anywhere</h1>
+  <p class="sub">The bridge is running on this computer. Connect your phone below.</p>
+  <div class="banner" id="paired">Phone connected. You can close this page.</div>
+  <div class="grid">
+    <section class="card">
+      <div class="label">CONNECT YOUR PHONE</div>
+      <ol class="steps">
+        <li>Open the <b>Centauri Anywhere</b> app and tap <b>Connect to my computer</b>.</li>
+        <li>Tap <b>Scan QR code</b> and point it at this code, or type the 6 digits. On iPhone, just point the Camera app at it.</li>
+      </ol>
+      <div class="qr" id="qr"></div>
+      <div class="code" id="code">······</div>
+      <p class="center small" id="expires">&nbsp;</p>
+      <p class="center"><button class="soft" id="newcode">New code</button></p>
+    </section>
+    <section class="card">
+      <div class="label">STATUS</div>
+      <div id="status"></div>
+    </section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let info = null, shownPaired = null;
+let funnelPending = false;
+function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function row(color, title, sub, action) {
+  return `<div class="row"><span class="dot" style="background:var(--${color})"></span><div class="grow"><div>${title}</div>${sub ? `<div class="small">${sub}</div>` : ''}</div>${action || ''}</div>`;
+}
+function render() {
+  if (!info) return;
+  $('qr').innerHTML = info.qr;
+  $('code').textContent = info.code.slice(0, 3) + ' ' + info.code.slice(3);
+  const mins = Math.max(0, Math.round((info.expiresAt - Date.now()) / 60000));
+  $('expires').textContent = `Good for ${mins} more minute${mins === 1 ? '' : 's'}. One use.`;
+  if (info.lastPaired && info.lastPaired !== shownPaired && Date.now() - info.lastPaired < 5 * 60000) { $('paired').style.display = 'block'; }
+  const ts = info.tailscale || {};
+  let rows = '';
+  rows += row('good', 'Bridge running', `Version ${esc(info.version)}`);
+  rows += info.lan.length ? row('good', 'Home Wi-Fi address', info.lan.map((u) => `<code>${esc(u)}</code>`).join(' ')) : row('warn', 'No home network address found', 'Is this computer on Wi-Fi or Ethernet?');
+  if (ts.funnel) rows += row('good', 'Away from home: on', `<code>${esc(ts.url)}</code>`);
+  else if (!ts.installed) rows += row('warn', 'Away from home: off', 'Install <a href="https://tailscale.com/download/windows" target="_blank">Tailscale</a> on this computer and sign in, then come back. Nothing to install on your phone.');
+  else if (!ts.loggedIn) rows += row('warn', 'Away from home: off', 'Open Tailscale on this computer and sign in.');
+  else rows += row('warn', 'Away from home: off', 'Turn on Tailscale Funnel so the app works away from home.', funnelPending ? '<button id="funnel" disabled>Waiting for you to approve it in Tailscale…</button>' : '<button id="funnel">Turn on</button>');
+  if (!info.printers.length) rows += row('warn', 'No printers yet', 'Add them in the app, or the bridge will find your Centauri Carbon.');
+  for (const p of info.printers) rows += row(p.connected ? 'good' : 'bad', esc(p.name), p.connected ? 'Connected' : 'Not reachable right now');
+  rows += row(info.slicer ? 'good' : 'warn', info.slicer ? 'Slicer ready' : 'Slicer not installed', info.slicer ? '' : 'Run the installer again and say yes to OrcaSlicer to slice in the app.');
+  $('status').innerHTML = rows;
+  const f = $('funnel');
+  if (f) f.onclick = async () => {
+    f.disabled = true; f.textContent = 'Turning on…';
+    const r = await fetch('/setup/funnel', { method: 'POST' }).then((x) => x.json()).catch(() => null);
+    if (r?.link) window.open(r.link, '_blank');
+    if (r?.info) { info = r.info; render(); }
+    const g = $('funnel');
+    if (!g) return;
+    if (r?.link || r?.pending) { funnelPending = true; g.textContent = 'Approve it in the tab that opened. This turns green by itself.'; g.disabled = true; }
+    else if (r && !r.ok) { g.disabled = false; g.textContent = 'Try again'; g.title = r.message || ''; f.parentElement.insertAdjacentHTML('beforeend', `<p class="small">Tailscale said: ${esc(r.message || 'no answer')}</p>`); }
+  };
+}
+async function load() {
+  try { info = await fetch('/setup/info').then((r) => r.json()); render(); } catch {}
+}
+$('newcode').onclick = async () => { info = await fetch('/setup/new-code', { method: 'POST' }).then((r) => r.json()); render(); };
+load();
+setInterval(load, 4000);
+</script>
+</main>
+</body>
+</html>

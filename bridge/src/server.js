@@ -14,6 +14,8 @@ import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
 import { Slicer } from './slicer.js';
 import { Watcher } from './watch.js';
+import QRCode from 'qrcode';
+import { Pairing, isLocalRequest, lanUrls, tailscaleState, enableFunnel } from './pairing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -28,6 +30,7 @@ const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
 const slicer = new Slicer({ dataDir: config.dataDir });
+const pairing = new Pairing({ token: config.token, port: config.port, log });
 const watcher = new Watcher({ dataDir: config.dataDir, registry, log });
 watcher.sliceFor = (printerId) => sliceFor(printerId);
 if (slicer.orca) log.info?.(`[slicer] using OrcaSlicer at ${slicer.orca.bin}`); else log.info?.('[slicer] OrcaSlicer not found; slicing is off');
@@ -323,6 +326,27 @@ async function printSlice(job, { printerId, useAms } = {}) {
   return job;
 }
 
+async function setupInfo() {
+  const { code, expiresAt } = pairing.current();
+  const ts = await tailscaleState(config.port).catch(() => ({ installed: false }));
+  const lan = lanUrls(config.port);
+  const q = new URLSearchParams({ c: code });
+  if (lan[0]) q.set('l', lan[0]);
+  if (ts.url) q.set('u', ts.url);
+  // An ordinary web link, so any phone camera opens it: the app's own
+  // scanner reads the code from it, and in a browser it opens the web app's
+  // pairing screen (which can hand over to the Android app).
+  const link = `${ts.url || lan[0] || `http://localhost:${config.port}`}/pair?${q}`;
+  const qr = await QRCode.toString(link, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
+  return {
+    code, expiresAt, link, qr, lan, tailscale: ts,
+    lastPaired: pairing.lastPaired,
+    printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
+    slicer: slicer.available().ok,
+    version: '1.6.0',
+  };
+}
+
 // Which slice each printer is running, for the print watcher's preview.
 const watching = new Map();
 function sliceFor(printerId) {
@@ -447,7 +471,27 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.5.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.6.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+    }
+
+    // Pair a phone with the 6-digit code from the setup page.
+    if (url.pathname === '/api/pair' && req.method === 'POST') {
+      const body = await readJson(req, 10_000);
+      if (!pairing.check(body.code)) return send(res, 403, { error: 'That code is wrong or expired. Check the code on your computer.' });
+      const ts = await tailscaleState(config.port).catch(() => ({}));
+      log.info?.('[pair] a phone was paired');
+      return send(res, 200, { token: config.token, lan: lanUrls(config.port), public: ts.url || null });
+    }
+
+    // Setup page, only on the computer itself.
+    if (url.pathname === '/setup' || url.pathname.startsWith('/setup/')) {
+      if (!isLocalRequest(req)) return send(res, 403, 'Open this page on the computer running the bridge.');
+      if (url.pathname === '/setup') return serveFile(res, path.join(publicDir, 'setup.html'));
+      if (url.pathname === '/setup/info') return send(res, 200, await setupInfo());
+      if (url.pathname === '/setup/quit' && req.method === 'POST') { send(res, 200, { ok: true }); setTimeout(() => { registry.stopAll(); process.exit(0); }, 200); return; }
+      if (url.pathname === '/setup/new-code' && req.method === 'POST') { pairing.rotate(); return send(res, 200, await setupInfo()); }
+      if (url.pathname === '/setup/funnel' && req.method === 'POST') { const r = await enableFunnel(config.port); return send(res, 200, { ...r, info: await setupInfo() }); }
+      return send(res, 404, 'not found');
     }
 
     // Pages loaded inside the app (camera, 3D viewer) and three.js itself.
@@ -524,7 +568,7 @@ setInterval(() => {
 
 server.listen(config.port, config.host, () => {
   log.info(`Centauri Anywhere bridge listening on http://${config.host}:${config.port}`);
-  log.info(`Access token: ${config.token}`);
+  log.info(`Connect your phone: open http://localhost:${config.port}/setup on this computer`);
   log.info(`Data folder: ${config.dataDir}`);
   firstRun();
   watcher.start();

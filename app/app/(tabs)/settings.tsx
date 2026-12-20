@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 
 import { PillTabs, PressScale, Toggle } from '@/components/motion';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -23,6 +23,11 @@ export default function SettingsScreen() {
   const [tab, setTab] = useState<ConnectionMode>(settings.mode);
   const { printers } = usePrinters();
   const canLocal = Platform.OS !== 'web';
+  const params = useLocalSearchParams<{ advanced?: string }>();
+  const [advanced, setAdvanced] = useState(params.advanced === '1');
+  useEffect(() => { if (params.advanced === '1') setAdvanced(true); }, [params.advanced]);
+  const paired = settings.mode === 'bridge' && !!settings.token && !!settings.api;
+  const host = (u: string) => u.replace(/^https?:\/\//, '').replace(/:\d+$/, '');
 
   useEffect(() => { setUrl(settings.url); setToken(settings.token); }, [settings.url, settings.token]);
   useEffect(() => { setTab(settings.mode); }, [settings.mode]);
@@ -56,13 +61,13 @@ export default function SettingsScreen() {
             <Label>How to connect</Label>
             <PillTabs<ConnectionMode>
               value={tab}
-              onChange={(m) => { setTab(m); if (m === 'bridge' && settings.url && settings.token) settings.setConnectionMode('bridge'); if (m === 'local') settings.setConnectionMode('local'); }}
+              onChange={(m) => { setTab(m); if (m === 'bridge' && settings.url && settings.token) { settings.setConnectionMode('bridge'); settings.recheckRoute(); } if (m === 'local') settings.setConnectionMode('local'); }}
               options={[{ value: 'local', label: 'Home Wi-Fi only' }, { value: 'bridge', label: 'Anywhere' }]}
             />
             <Body style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
               {tab === 'local'
                 ? 'Connects straight to your printer. Nothing else to set up, but it only works while this phone is on the same Wi-Fi as the printer. Projects are kept on this phone.'
-                : 'Works from anywhere through a small bridge running at home, reached with Tailscale or Cloudflare. Projects are shared between your phones.'}
+                : 'Works from anywhere through the Centauri Anywhere helper on your home computer. Projects are shared between your phones.'}
             </Body>
             {settings.api ? (
               <Text style={{ color: t.good, fontSize: 13, fontWeight: '600' }}>
@@ -74,17 +79,49 @@ export default function SettingsScreen() {
 
         {tab === 'bridge' || !canLocal ? (
           <Card>
-            <Label>Bridge connection</Label>
-            <Field
-              label="Bridge address"
-              value={url}
-              onChangeText={setUrl}
-              placeholder="https://printer-pi.your-tailnet.ts.net"
-              keyboardType="url"
-              textContentType="URL"
-            />
-            <Field label="Access token" value={token} onChangeText={setToken} placeholder="Shown when the bridge starts" secureTextEntry />
-            <Button title={dirty || settings.mode !== 'bridge' || !settings.api ? 'Test and save' : 'Test connection'} onPress={testAndSave} busy={testing} disabled={!url.trim() || !token.trim()} />
+            <Label>Your computer</Label>
+            {paired ? (
+              <View style={{ gap: 8 }}>
+                <View style={styles.statusLine}>
+                  <View style={[styles.dot, { backgroundColor: t.good }]} />
+                  <Text style={{ color: t.text, fontSize: 16, fontWeight: '600', flex: 1 }}>
+                    {settings.via === 'home' ? 'Connected on home Wi-Fi' : settings.via === 'away' ? 'Connected from anywhere' : 'Connected'}
+                  </Text>
+                </View>
+                {settings.lanUrl || settings.publicUrl ? (
+                  <Body style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
+                    {settings.publicUrl
+                      ? 'Uses your home Wi-Fi when you are home and switches to the internet when you leave. Nothing to change.'
+                      : 'Works on your home Wi-Fi. To use it away from home, turn on "Away from home" on your computer\'s setup page, then connect again.'}
+                  </Body>
+                ) : (
+                  <Body style={{ color: t.muted, fontSize: 13 }}>{host(settings.url)}</Body>
+                )}
+                <Button title="Connect again" icon="qr" kind="secondary" onPress={() => router.push('/pair')} />
+              </View>
+            ) : (
+              <View style={{ gap: 10 }}>
+                <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>Open Centauri Anywhere setup on your computer, then scan its QR code or type its 6-digit code.</Body>
+                <Button title="Connect to my computer" icon="computer" onPress={() => router.push('/pair')} />
+              </View>
+            )}
+            <PressScale onPress={() => setAdvanced((v) => !v)}>
+              <Text style={{ color: t.muted, fontSize: 13, paddingTop: 4 }}>{advanced ? 'Hide advanced' : 'Advanced: enter address and token by hand'}</Text>
+            </PressScale>
+            {advanced ? (
+              <View style={{ gap: 12 }}>
+                <Field
+                  label="Bridge address"
+                  value={url}
+                  onChangeText={setUrl}
+                  placeholder="https://my-pc.your-tailnet.ts.net"
+                  keyboardType="url"
+                  textContentType="URL"
+                />
+                <Field label="Access token" value={token} onChangeText={setToken} placeholder="From the bridge's data folder" secureTextEntry />
+                <Button title={dirty || settings.mode !== 'bridge' || !settings.api ? 'Test and save' : 'Test connection'} onPress={testAndSave} busy={testing} disabled={!url.trim() || !token.trim()} />
+              </View>
+            ) : null}
             {result ? <Body style={{ color: result.ok ? t.good : t.bad }}>{result.text}</Body> : null}
           </Card>
         ) : null}
@@ -184,7 +221,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.5.1</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.6.0</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>
@@ -192,6 +229,8 @@ export default function SettingsScreen() {
 }
 
 const styles = StyleSheet.create({
+  statusLine: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   brandDot: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center' },
   found: { flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 16, padding: 14 },
