@@ -105,6 +105,10 @@ export function normalizeUrl(input: string): string {
 }
 
 // What a WebView/iframe shows: a page on the bridge, or inline HTML (local mode).
+// What the 3D viewer opens with: print scale and colour, a slice to show
+// instead of the plain model, and the build plate (mm, "256x256x256").
+export type ViewerInit = { scale?: number; color?: string; slice?: string; plate?: string; plateName?: string };
+
 export type WebSource = { uri?: string; html?: string; baseUrl?: string; afterLoad?: string };
 
 export type LiveHandle = { close: () => void; wake: () => void };
@@ -249,7 +253,7 @@ export type Client = {
     file: { uri: string; name: string; mimeType?: string; file?: File },
     onProgress?: (fraction: number) => void,
   ) => Promise<{ project: Project }>;
-  viewerSource: (modelId: string, theme: 'light' | 'dark', init?: { scale?: number; color?: string }) => Promise<WebSource>;
+  viewerSource: (modelId: string, theme: 'light' | 'dark', init?: ViewerInit) => Promise<WebSource>;
 } & FilamentApi;
 
 export type Spool = {
@@ -459,7 +463,10 @@ export function client(conn: Connection): Client {
     viewerSource: async (modelId, theme, init) => ({
       uri: `${base}/viewer?${tokenQ}&model=${modelId}&theme=${theme}` +
         (init?.scale ? `&scale=${init.scale}` : '') +
-        (init?.color ? `&color=${encodeURIComponent(init.color)}` : ''),
+        (init?.color ? `&color=${encodeURIComponent(init.color)}` : '') +
+        (init?.slice ? `&slice=${encodeURIComponent(init.slice)}` : '') +
+        (init?.plate ? `&plate=${encodeURIComponent(init.plate)}` : '') +
+        (init?.plateName ? `&plateName=${encodeURIComponent(init.plateName)}` : ''),
     }),
     health: () => call<{ ok: boolean; printerConnected: boolean }>('/api/health'),
     filament: () => call<FilamentSnapshot>('/api/filament'),

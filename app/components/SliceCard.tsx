@@ -4,18 +4,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 
 import { Pill, PillTabs, tick } from '@/components/motion';
-import { SlicePreview } from '@/components/SlicePreview';
+import { Viewer3D } from '@/components/Viewer3D';
+import { useWebSource } from '@/lib/useWebSource';
 import { Card, Icon, Label, ProgressBar } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
-import { BRAND_LABEL, SliceJob, SlicePreview as Preview, SlicerInfo } from '@/lib/api';
+import { BRAND_LABEL, SliceJob, SlicerInfo } from '@/lib/api';
 import { confirm, notify } from '@/lib/confirm';
 import { duration } from '@/lib/format';
 import { usePrinters } from '@/lib/printers';
 import { useSettings } from '@/lib/settings';
 
-type Props = { modelId: string; color: string; beforeSlice: () => Promise<void> };
+type Props = { modelId: string; color: string; beforeSlice: () => Promise<void>; onTouching?: (on: boolean) => void };
 
-export function SliceCard({ modelId, color, beforeSlice }: Props) {
+export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
   const t = useTheme();
   const { api } = useSettings();
   const { printers, statuses } = usePrinters();
@@ -23,7 +24,6 @@ export function SliceCard({ modelId, color, beforeSlice }: Props) {
   const [info, setInfo] = useState<SlicerInfo | null>(null);
   const [printerId, setPrinterId] = useState<string | null>(null);
   const [job, setJob] = useState<SliceJob | null>(null);
-  const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const poll = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);
@@ -66,11 +66,9 @@ export function SliceCard({ modelId, color, beforeSlice }: Props) {
     if (job && (job.state === 'queued' || job.state === 'slicing' || (job.print && ['uploading', 'starting'].includes(job.print.state)))) follow(job.id);
   }, [job?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => {
-    setPreview(null);
-    if (!extras || !job || job.state !== 'done') return;
-    extras.slicePreview(job.id).then((p) => mounted.current && setPreview(p)).catch(() => {});
-  }, [extras, job?.id, job?.state]); // eslint-disable-line react-hooks/exhaustive-deps
+  const doneId = job?.state === 'done' ? job.id : null;
+  const printerName = printers?.find((p) => p.id === job?.printerId)?.name;
+  const view = useWebSource(api && doneId ? () => api.viewerSource(modelId, t.scheme, { slice: doneId, color, plateName: printerName }) : null, [api, doneId, t.scheme, printerName]);
 
   if (!api) return null;
   if (!extras) {
@@ -156,8 +154,8 @@ export function SliceCard({ modelId, color, beforeSlice }: Props) {
 
           {job?.state === 'done' && !stale ? (
             <View style={{ gap: 10 }}>
-              <View style={[styles.previewBox, { backgroundColor: t.background }]}>
-                {preview ? <SlicePreview preview={preview} color={color} height={230} /> : <View style={[styles.center, { height: 230 }]}><ActivityIndicator color={t.muted} /></View>}
+              <View style={[styles.previewBox, { backgroundColor: t.background, borderColor: t.border }]}>
+                <Viewer3D source={view} height={300} onTouching={onTouching} open={{ model: modelId, slice: job.id, color, plateName: printerName }} />
               </View>
               <View style={styles.stats}>
                 <Stat label="Print time" value={s?.seconds ? duration(s.seconds) : '–'} />
@@ -227,7 +225,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 const styles = StyleSheet.create({
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   center: { alignItems: 'center', justifyContent: 'center' },
-  previewBox: { borderRadius: 16, overflow: 'hidden', paddingVertical: 6 },
+  previewBox: { borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },
   stats: { flexDirection: 'row', gap: 12 },
   note: { flexDirection: 'row', alignItems: 'center', gap: 10, borderRadius: 14, padding: 12 },
   actions: { flexDirection: 'row', gap: 10, flexWrap: 'wrap' },

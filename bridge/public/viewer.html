@@ -3,17 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-<title>STL preview</title>
+<title>3D preview</title>
 <style>
-  :root { --bg: #0f1115; --fg: #e8eaed; --muted: #9aa0a6; }
-  :root.light { --bg: #f4f5f7; --fg: #1d1f23; --muted: #5f6368; }
-  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px -apple-system, system-ui, sans-serif; overflow: hidden; touch-action: none; }
-  canvas { display: block; }
-  #info { position: absolute; left: 12px; bottom: 12px; right: 12px; display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; pointer-events: none; }
+  :root { --bg: #0f1115; --fg: #e8eaed; --muted: #9aa0a6; --chip: rgba(255,255,255,.10); --chipOn: #e8eaed; --chipOnFg: #0f1115; }
+  :root.light { --bg: #f4f5f7; --fg: #1d1f23; --muted: #5f6368; --chip: rgba(0,0,0,.06); --chipOn: #111317; --chipOnFg: #fff; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px -apple-system, system-ui, sans-serif; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; overscroll-behavior: none; }
+  canvas { display: block; touch-action: none; }
   #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 24px; color: var(--muted); }
+  #top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+  #hint { color: var(--muted); font-size: 11px; opacity: .85; line-height: 1.35; }
+  #tabs { display: none; gap: 4px; background: var(--chip); padding: 3px; border-radius: 999px; pointer-events: auto; }
+  #tabs button { border: 0; background: transparent; color: var(--fg); font: 600 12px -apple-system, system-ui, sans-serif; padding: 6px 12px; border-radius: 999px; }
+  #tabs button.on { background: var(--chipOn); color: var(--chipOnFg); }
+  #bottom { position: absolute; left: 12px; bottom: 10px; right: 12px; display: flex; flex-direction: column; gap: 6px; pointer-events: none; }
+  #info { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; }
   #fits { font-weight: 600; }
-  #hint { position: absolute; top: 10px; left: 0; right: 0; text-align: center; color: var(--muted); font-size: 11px; opacity: .7; pointer-events: none; }
   #fits.bad { color: #f28b82; }
+  #layerRow { display: none; align-items: center; gap: 10px; pointer-events: auto; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #layer { flex: 1; accent-color: #4f8cff; height: 28px; }
 </style>
 <script type="importmap">
 { "imports": {
@@ -24,22 +31,33 @@
 </head>
 <body>
 <div id="msg">Loading model…</div>
-<div id="info"><span id="dims"></span><span id="fits"></span></div>
-<div id="hint">Double-tap to re-center</div>
+<div id="top">
+  <div id="hint">Drag to turn · pinch to zoom<br>Double-tap to zoom in</div>
+  <div id="tabs"><button data-v="slice" class="on">Sliced</button><button data-v="model">Model</button></div>
+</div>
+<div id="bottom">
+  <div id="layerRow"><span>Layer</span><input id="layer" type="range" min="1" max="1" value="1"><span id="layerText"></span></div>
+  <div id="info"><span id="dims"></span><span id="fits"></span></div>
+</div>
 <script type="module">
+// 3D preview of a model, or of its sliced toolpaths, standing on the
+// printer's build plate drawn to scale so you can see how much room it takes.
 import * as THREE from 'three';
 import { STLLoader } from 'three/addons/loaders/STLLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
-const params = new URLSearchParams(location.search);
+const params = new URLSearchParams(window.__VIEWER_PARAMS__ || location.search);
 const token = params.get('token') || '';
 const modelId = params.get('model') || '';
+const sliceId = params.get('slice') || '';
 if (params.get('theme') === 'light') document.documentElement.classList.add('light');
 const light = document.documentElement.classList.contains('light');
 const msg = document.getElementById('msg');
 let scale = Math.max(0.01, Number(params.get('scale') || 100) / 100);
 let color = /^#[0-9a-f]{6}$/i.test(params.get('color') || '') ? params.get('color') : '#4f8cff';
-const PLATE = 256; // Centauri Carbon build volume is 256 x 256 x 256 mm
+// Build volume in mm (Centauri Carbon and Bambu Lab A1 are both 256 cubed).
+const [PX, PY, PZ] = (params.get('plate') || '256x256x256').split('x').map((v) => Math.max(50, Math.min(1000, Number(v) || 256)));
+const plateName = params.get('plateName') || '';
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -48,20 +66,69 @@ document.body.prepend(renderer.domElement);
 
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(light ? 0xf4f5f7 : 0x0f1115);
-const camera = new THREE.PerspectiveCamera(40, innerWidth / innerHeight, 0.1, 5000);
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.5, 8000);
 camera.up.set(0, 0, 1);
 scene.add(new THREE.HemisphereLight(0xffffff, light ? 0xbbbbbb : 0x222233, 1.6));
 const sun = new THREE.DirectionalLight(0xffffff, 1.8);
 sun.position.set(200, -300, 400);
 scene.add(sun);
 
-// Build plate with a 10 mm grid.
-const grid = new THREE.GridHelper(PLATE, PLATE / 10, light ? 0x9aa0a6 : 0x3c4043, light ? 0xd0d3d7 : 0x24272c);
-grid.rotation.x = Math.PI / 2;
-scene.add(grid);
+// ---------- build plate, to scale ----------
+const plate = new THREE.Group();
+scene.add(plate);
+{
+  const top = new THREE.Mesh(
+    new THREE.BoxGeometry(PX, PY, 3),
+    new THREE.MeshStandardMaterial({ color: light ? 0xd9dce1 : 0x23262d, roughness: 0.9, metalness: 0.1 }),
+  );
+  top.position.z = -1.55;
+  plate.add(top);
+  // 10 mm grid with a stronger line every 50 mm.
+  const fine = [], bold = [];
+  for (let x = -PX / 2; x <= PX / 2 + 0.01; x += 10) (Math.round(x + PX / 2) % 50 === 0 ? bold : fine).push(x, -PY / 2, 0.05, x, PY / 2, 0.05);
+  for (let y = -PY / 2; y <= PY / 2 + 0.01; y += 10) (Math.round(y + PY / 2) % 50 === 0 ? bold : fine).push(-PX / 2, y, 0.05, PX / 2, y, 0.05);
+  const lines = (pts, c, o) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    return new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: o }));
+  };
+  plate.add(lines(fine, light ? 0x9aa0a6 : 0x4a4f58, light ? 0.35 : 0.45));
+  plate.add(lines(bold, light ? 0x6b7078 : 0x6e7480, light ? 0.6 : 0.7));
+  // Outline of the space the printer can print in.
+  const box = new THREE.LineSegments(
+    new THREE.EdgesGeometry(new THREE.BoxGeometry(PX, PY, PZ)),
+    new THREE.LineDashedMaterial({ color: light ? 0x8a9099 : 0x5b616b, dashSize: 4, gapSize: 4, transparent: true, opacity: 0.55 }),
+  );
+  box.position.z = PZ / 2;
+  box.computeLineDistances();
+  plate.add(box);
+  // Size labels along the front and left edges.
+  const label = (text, x, y, rot) => {
+    const c = document.createElement('canvas');
+    c.width = 512; c.height = 96;
+    const g = c.getContext('2d');
+    g.fillStyle = light ? '#4b5058' : '#aab0b8';
+    g.font = '600 56px -apple-system, system-ui, sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 48);
+    const tex = new THREE.CanvasTexture(c);
+    tex.anisotropy = 4;
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(96, 18), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false }));
+    m.position.set(x, y, 0.2);
+    m.rotation.z = rot;
+    plate.add(m);
+  };
+  label(`${PX} mm`, 0, -PY / 2 - 13, 0);
+  label(`${PY} mm`, -PX / 2 - 13, 0, -Math.PI / 2);
+  if (plateName) label(plateName, 0, PY / 2 + 13, 0);
+}
 
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
+controls.screenSpacePanning = true;
+controls.maxDistance = 3000;
+controls.minDistance = 5;
+controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
 
 let needsRender = true;
 controls.addEventListener('change', () => { needsRender = true; });
@@ -76,60 +143,184 @@ addEventListener('resize', () => {
   if (controls.update() || needsRender) { renderer.render(scene, camera); needsRender = false; }
 })();
 
-try {
-  const res = await fetch(`/api/models/${encodeURIComponent(modelId)}/file`, { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) throw new Error(res.status === 404 ? 'This model no longer exists.' : `Could not load the model (HTTP ${res.status}).`);
-  const geom = new STLLoader().parse(await res.arrayBuffer());
+// Points the camera at a box. "Plate" view shows the whole plate and the
+// part on it; "close" view fills the screen with the part.
+const dir = new THREE.Vector3(0.9, -1.6, 1.15).normalize();
+function frame(center, size, pad = 1.08) {
+  const R = Math.max(size.length() / 2, 8);
+  const v = THREE.MathUtils.degToRad(camera.fov);
+  const h = 2 * Math.atan(Math.tan(v / 2) * camera.aspect);
+  const dist = (R / Math.sin(Math.min(v, h) / 2)) * pad;
+  controls.target.copy(center);
+  camera.position.copy(center).addScaledVector(dir, dist);
+  controls.update();
+  needsRender = true;
+}
+
+const fitsEl = document.getElementById('fits');
+const dimsEl = document.getElementById('dims');
+function showSize(sz, offPlate) {
+  dimsEl.textContent = `${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)} mm`;
+  const fits = sz.x <= PX && sz.y <= PY && sz.z <= PZ && !offPlate;
+  fitsEl.textContent = fits ? `Fits the ${PX} × ${PY} mm plate` : `Bigger than the ${PX} × ${PY} × ${PZ} mm space`;
+  fitsEl.classList.toggle('bad', !fits);
+}
+
+// ---------- loading ----------
+async function fetchBuf(path) {
+  const res = await fetch(path, { headers: { Authorization: `Bearer ${token}` } });
+  if (!res.ok) throw new Error(res.status === 404 ? 'This model no longer exists.' : `Could not load it (HTTP ${res.status}).`);
+  return res;
+}
+function stlBuffer() {
+  if (window.__LOCAL_VIEWER__) {
+    return new Promise((resolve) => {
+      window.loadStlBase64 = (b64) => {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        resolve(out.buffer);
+      };
+      if (window.__pendingStl) window.loadStlBase64(window.__pendingStl);
+    });
+  }
+  return fetchBuf(`/api/models/${encodeURIComponent(modelId)}/file`).then((r) => r.arrayBuffer());
+}
+
+// The model, standing in the middle of the plate.
+const modelView = { group: new THREE.Group(), size: null, mesh: null, material: null };
+modelView.group.visible = false;
+scene.add(modelView.group);
+async function loadModel() {
+  const geom = new STLLoader().parse(await stlBuffer());
   geom.computeBoundingBox();
   const bb = geom.boundingBox;
   const size = new THREE.Vector3(); bb.getSize(size);
-  // Center on the plate and sit it on z = 0, the way a slicer would.
   geom.translate(-(bb.min.x + size.x / 2), -(bb.min.y + size.y / 2), -bb.min.z);
   geom.computeVertexNormals();
-  const material = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 });
-  const mesh = new THREE.Mesh(geom, material);
-  scene.add(mesh);
+  modelView.material = new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05 });
+  modelView.mesh = new THREE.Mesh(geom, modelView.material);
+  modelView.group.add(modelView.mesh);
+  modelView.size = size;
+}
 
-  const fitsEl = document.getElementById('fits');
-  const dimsEl = document.getElementById('dims');
-  const scaled = () => size.clone().multiplyScalar(scale);
+// The sliced toolpaths, where the printer will lay them down.
+const sliceView = { group: new THREE.Group(), lines: null, layerEnds: [], bounds: null, layers: 0 };
+sliceView.group.visible = false;
+scene.add(sliceView.group);
+function shadeRgb(hex, f) {
+  const c = new THREE.Color(hex);
+  return f <= 1 ? c.multiplyScalar(f) : c.lerp(new THREE.Color(1, 1, 1), f - 1);
+}
+async function loadSlice() {
+  const p = await (await fetchBuf(`/api/slices/${encodeURIComponent(sliceId)}/preview?points=150000`)).json();
+  if (!p.layers?.length) throw new Error('This slice has no toolpaths to show.');
+  const pos = [], col = [];
+  const n = p.layers.length;
+  p.layers.forEach((l, i) => {
+    const c = shadeRgb(color, 0.5 + 0.7 * (i / Math.max(1, n - 1)) + (i % 4 === 0 ? -0.07 : 0));
+    for (const path of l.paths) {
+      for (let k = 2; k < path.length; k += 2) {
+        pos.push(path[k - 2] - PX / 2, path[k - 1] - PY / 2, l.z, path[k] - PX / 2, path[k + 1] - PY / 2, l.z);
+        col.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      }
+    }
+    sliceView.layerEnds.push(pos.length / 3);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  sliceView.lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true }));
+  sliceView.group.add(sliceView.lines);
+  const b = p.bounds;
+  sliceView.bounds = { center: new THREE.Vector3((b.minX + b.maxX) / 2 - PX / 2, (b.minY + b.maxY) / 2 - PY / 2, b.maxZ / 2), size: new THREE.Vector3(b.maxX - b.minX, b.maxY - b.minY, b.maxZ) };
+  sliceView.offPlate = b.minX < -1 || b.minY < -1 || b.maxX > PX + 1 || b.maxY > PY + 1;
+  sliceView.layers = n;
+  sliceView.z = p.layers.map((l) => l.z);
+}
 
-  // Frame the whole model, whichever of the two view angles is narrower.
-  const fitView = () => {
-    const sz = scaled();
-    const R = Math.max(sz.length() / 2, 10);
-    const v = THREE.MathUtils.degToRad(camera.fov);
-    const h = 2 * Math.atan(Math.tan(v / 2) * camera.aspect);
-    const dist = (R / Math.sin(Math.min(v, h) / 2)) * 1.1;
-    const dir = new THREE.Vector3(1.4, -1.8, 1.3).normalize();
-    controls.target.set(0, 0, sz.z / 2);
-    camera.position.copy(controls.target).addScaledVector(dir, dist);
-    controls.update();
-    needsRender = true;
-  };
+// ---------- views ----------
+let mode = sliceId ? 'slice' : 'model';
+let close = false;
+const layerRow = document.getElementById('layerRow');
+const layerInput = document.getElementById('layer');
+const layerText = document.getElementById('layerText');
 
-  // Apply the saved print scale and filament colour; the app sends updates
-  // as you change them.
-  const apply = (opts = {}) => {
-    if (opts.scale) scale = Math.max(0.01, Number(opts.scale) / 100);
-    if (opts.color && /^#[0-9a-f]{6}$/i.test(opts.color)) material.color.set(opts.color);
-    mesh.scale.setScalar(scale);
-    const sz = scaled();
-    dimsEl.textContent = `${sz.x.toFixed(1)} × ${sz.y.toFixed(1)} × ${sz.z.toFixed(1)} mm`;
-    const fits = sz.x <= PLATE && sz.y <= PLATE && sz.z <= PLATE;
-    fitsEl.textContent = fits ? 'Fits the Centauri Carbon' : 'Larger than the 256 mm build volume';
-    fitsEl.classList.toggle('bad', !fits);
-    needsRender = true;
-  };
-  window.applySettings = apply;
-  addEventListener('message', (e) => { if (e.data && typeof e.data === 'object') apply(e.data); });
+function current() {
+  if (mode === 'slice' && sliceView.bounds) return { center: sliceView.bounds.center.clone(), size: sliceView.bounds.size.clone() };
+  const sz = modelView.size ? modelView.size.clone().multiplyScalar(scale) : new THREE.Vector3(20, 20, 20);
+  return { center: new THREE.Vector3(0, 0, sz.z / 2), size: sz };
+}
+function fitView() {
+  const c = current();
+  if (close) { frame(c.center, c.size, 1.1); return; }
+  // The whole plate plus the part, so you see how much room it takes.
+  const box = new THREE.Box3(new THREE.Vector3(-PX / 2, -PY / 2, 0), new THREE.Vector3(PX / 2, PY / 2, Math.max(20, Math.min(PZ, c.size.z))));
+  box.union(new THREE.Box3().setFromCenterAndSize(c.center, c.size));
+  const center = new THREE.Vector3(); box.getCenter(center);
+  const size = new THREE.Vector3(); box.getSize(size);
+  frame(center, size, 1.02);
+}
+function setLayer(k) {
+  if (!sliceView.lines) return;
+  const n = sliceView.layers;
+  k = Math.max(1, Math.min(n, k));
+  sliceView.lines.geometry.setDrawRange(0, sliceView.layerEnds[k - 1]);
+  layerText.textContent = `${k}/${n} · ${sliceView.z[k - 1].toFixed(1)} mm`;
+  needsRender = true;
+}
+function setMode(m) {
+  mode = m === 'slice' && sliceView.lines ? 'slice' : 'model';
+  modelView.group.visible = mode === 'model' && !!modelView.mesh;
+  sliceView.group.visible = mode === 'slice';
+  layerRow.style.display = mode === 'slice' ? 'flex' : 'none';
+  for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('on', b.dataset.v === mode);
+  if (mode === 'slice') showSize(sliceView.bounds.size, sliceView.offPlate);
+  else if (modelView.size) showSize(modelView.size.clone().multiplyScalar(scale), false);
+  if (mode === 'model' && !modelView.mesh && !modelView.loading) {
+    modelView.loading = loadModel().then(() => { apply(); setMode('model'); fitView(); }).catch(() => {});
+  }
+  needsRender = true;
+}
 
+// Saved print scale and filament colour; the app sends updates as you change them.
+function apply(opts = {}) {
+  if (opts.scale) scale = Math.max(0.01, Number(opts.scale) / 100);
+  if (opts.color && /^#[0-9a-f]{6}$/i.test(opts.color)) { color = opts.color; modelView.material?.color.set(opts.color); }
+  if (modelView.mesh) modelView.mesh.scale.setScalar(scale);
+  if (mode === 'model' && modelView.size) showSize(modelView.size.clone().multiplyScalar(scale), false);
+  needsRender = true;
+}
+window.applySettings = apply;
+addEventListener('message', (e) => { if (e.data && typeof e.data === 'object') apply(e.data); });
+
+// Double-tap (or double-click) switches between the plate and a close-up.
+let lastTap = 0;
+renderer.domElement.addEventListener('pointerup', (e) => {
+  if (e.pointerType === 'mouse') return;
+  const now = Date.now();
+  if (now - lastTap < 300) { close = !close; fitView(); lastTap = 0; } else lastTap = now;
+});
+renderer.domElement.addEventListener('dblclick', () => { close = !close; fitView(); });
+
+try {
+  if (sliceId) {
+    await loadSlice();
+    document.getElementById('tabs').style.display = modelId ? 'flex' : 'none';
+    for (const b of document.querySelectorAll('#tabs button')) b.addEventListener('click', () => { setMode(b.dataset.v); fitView(); });
+    layerInput.max = String(sliceView.layers);
+    layerInput.value = String(sliceView.layers);
+    layerInput.addEventListener('input', () => setLayer(Number(layerInput.value)));
+    setLayer(sliceView.layers);
+  } else {
+    await loadModel();
+  }
   apply();
+  setMode(mode);
   fitView();
-  renderer.domElement.addEventListener('dblclick', fitView);
   msg.remove();
 } catch (e) {
-  msg.textContent = e.message || 'Could not open this STL file.';
+  msg.textContent = e.message || 'Could not open this file.';
 }
 </script>
 </body>

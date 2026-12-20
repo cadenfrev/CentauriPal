@@ -5,7 +5,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 
 import * as Network from 'expo-network';
 
-import type { Client, Model, ModelSettings, PrinterClient, PrinterEntry, PrinterInfo, PrinterInput, Project, ProjectLink, ProjectStatus, WebSource } from './api';
+import type { Client, Model, ViewerInit, ModelSettings, PrinterClient, PrinterEntry, PrinterInfo, PrinterInput, Project, ProjectLink, ProjectStatus, WebSource } from './api';
 import { ApiError } from './api';
 import { FilamentBook } from './filament';
 import { fetchPreview } from './links';
@@ -561,7 +561,7 @@ export function localClient(seedIp: string): Client {
       onProgress?.(1);
       return { project };
     },
-    viewerSource: async (modelId, theme, init): Promise<WebSource> => {
+    viewerSource: async (modelId, theme, init?: ViewerInit): Promise<WebSource> => {
       const b64 = await store.modelBase64(modelId);
       return { html: localViewerHtml(theme, init), afterLoad: `window.loadStlBase64(${JSON.stringify(b64)}); true;` };
     },

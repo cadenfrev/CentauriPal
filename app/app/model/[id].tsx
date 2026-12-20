@@ -6,7 +6,7 @@ import { ChipRow, ColorSwatches, colorName, Stepper } from '@/components/control
 import { PillTabs, Skeleton } from '@/components/motion';
 import { SliceCard } from '@/components/SliceCard';
 import { BigNumber, Card, Empty, Label } from '@/components/ui';
-import { WebFrame } from '@/components/WebFrame';
+import { Viewer3D } from '@/components/Viewer3D';
 import { useTheme } from '@/constants/Colors';
 import { Model, ModelSettings, Supports } from '@/lib/api';
 import { notify } from '@/lib/confirm';
@@ -34,6 +34,7 @@ export default function ModelScreen() {
   const pending = useRef<Partial<ModelSettings>>({});
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const [ready, setReady] = useState(false);
+  const [touching, setTouching] = useState(false);
   const viewer = useWebSource(api && id && ready && initial.current ? () => api.viewerSource(String(id), t.scheme, initial.current!) : null, [api, id, ready, t.scheme]);
 
   useEffect(() => {
@@ -98,19 +99,18 @@ export default function ModelScreen() {
           ),
         }}
       />
-      <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+      <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" scrollEnabled={!touching}>
         <Card style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
-          <View style={styles.viewer}>
-            {ready ? (
-              <WebFrame
-                source={viewer}
-                message={s ? { scale: s.scalePct, color: s.color } : undefined}
-                style={StyleSheet.absoluteFill}
-              />
-            ) : (
-              <View style={[StyleSheet.absoluteFill, styles.center]}><ActivityIndicator color={t.muted} /></View>
-            )}
-          </View>
+          {ready ? (
+            <Viewer3D
+              source={viewer}
+              message={s ? { scale: s.scalePct, color: s.color } : undefined}
+              onTouching={setTouching}
+              open={{ model: String(id), scale: s?.scalePct, color: s?.color }}
+            />
+          ) : (
+            <View style={[styles.viewer, styles.center]}><ActivityIndicator color={t.muted} /></View>
+          )}
         </Card>
 
         {!s ? (
@@ -164,7 +164,7 @@ export default function ModelScreen() {
               </View>
             </Card>
 
-            <SliceCard modelId={String(id)} color={s.color} beforeSlice={async () => { clearTimeout(timer.current); await flush(); }} />
+            <SliceCard modelId={String(id)} color={s.color} onTouching={setTouching} beforeSlice={async () => { clearTimeout(timer.current); await flush(); }} />
 
             <Card>
               <Label>Notes for this part</Label>

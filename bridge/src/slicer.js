@@ -261,6 +261,28 @@ export function previewFromGcode(text, maxPoints = 40000) {
   return { layers: out, bounds: out.length ? { minX, minY, maxX, maxY, maxZ: out[out.length - 1].z } : null };
 }
 
+// Fewer points for small screens: keeps every path's ends, drops points
+// in between evenly. The stored preview is detailed enough for the 3D view.
+export function thinPreview(preview, maxPoints = 40000) {
+  if (!preview?.layers) return preview;
+  const total = preview.layers.reduce((a, l) => a + l.paths.reduce((b, p) => b + p.length / 2, 0), 0);
+  const step = Math.ceil(total / maxPoints);
+  if (step <= 1) return preview;
+  return {
+    ...preview,
+    layers: preview.layers.map((l) => ({
+      z: l.z,
+      paths: l.paths.map((p) => {
+        const q = [];
+        for (let i = 0; i < p.length; i += 2 * step) q.push(p[i], p[i + 1]);
+        const lx = p[p.length - 2], ly = p[p.length - 1];
+        if (q[q.length - 2] !== lx || q[q.length - 1] !== ly) q.push(lx, ly);
+        return q;
+      }).filter((q) => q.length >= 4),
+    })),
+  };
+}
+
 // ---------- running a slice ----------
 
 function run(bin, args, { timeoutMs = 10 * 60_000, onLine } = {}) {
@@ -406,7 +428,7 @@ export class Slicer {
       job.summary = summarizeGcode(text);
       const warn = result?.sliced_plates?.[0]?.warning_message;
       if (warn) job.warning = warn;
-      fs.writeFileSync(this.previewPath(job), JSON.stringify(previewFromGcode(text)));
+      fs.writeFileSync(this.previewPath(job), JSON.stringify(previewFromGcode(text, 150000)));
       job.state = 'done'; job.progress = 1; job.message = 'Ready to print';
       job.finishedAt = new Date().toISOString();
     } catch (err) {

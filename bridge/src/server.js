@@ -12,7 +12,7 @@ import { stlBounds } from './stl.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
-import { orcaHome, Slicer } from './slicer.js';
+import { orcaHome, Slicer, thinPreview } from './slicer.js';
 import { Watcher } from './watch.js';
 import QRCode from 'qrcode';
 import { OrcaInstaller } from './orcaInstall.js';
@@ -284,7 +284,9 @@ async function handleApi(req, res, url) {
     if (!c && m === 'DELETE') { slicer.remove(b); return send(res, 200, { ok: true }); }
     if (c === 'preview' && m === 'GET') {
       if (job.state !== 'done') return send(res, 409, { error: 'Not sliced yet' });
-      return serveFile(res, slicer.previewPath(job), 'private, max-age=86400');
+      const want = Math.min(200000, Math.max(2000, Number(url.searchParams.get('points')) || 40000));
+      const full = JSON.parse(fs.readFileSync(slicer.previewPath(job), 'utf8'));
+      return send(res, 200, thinPreview(full, want));
     }
     if (c === 'file' && m === 'GET') {
       if (job.state !== 'done') return send(res, 409, { error: 'Not sliced yet' });
@@ -354,7 +356,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '1.6.1',
+    version: '1.6.2',
   };
 }
 
@@ -482,7 +484,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.6.1', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.6.2', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.

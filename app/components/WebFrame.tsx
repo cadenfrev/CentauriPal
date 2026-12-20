@@ -31,6 +31,9 @@ export function WebFrame({ source, style, interactive = true, message }: {
       javaScriptEnabled
       mixedContentMode="always"
       scrollEnabled={false}
+      // Android: the page keeps the finger while you drag inside it, so
+      // turning a 3D model doesn't scroll the screen behind it.
+      nestedScrollEnabled
       bounces={false}
       overScrollMode="never"
       allowsInlineMediaPlayback

@@ -78,6 +78,7 @@ function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="model/[id]" options={{ title: '3D preview' }} />
         <Stack.Screen name="printer/[id]" options={{ title: 'Printer' }} />
         <Stack.Screen name="printers/add" options={{ title: 'Add printer', presentation: 'modal' }} />
+        <Stack.Screen name="viewer3d" options={{ title: '3D preview' }} />
         <Stack.Screen name="pair" options={{ title: 'Connect' }} />
         <Stack.Screen name="history" options={{ title: 'Recent prints' }} />
         <Stack.Screen name="alerts" options={{ title: 'Alerts' }} />

@@ -144,6 +144,10 @@ Open an STL in a project, pick the printer, tap **Slice**. The bridge slices it 
 - The Centauri Carbon gets the file over its normal upload port (the same one Elegoo's slicer uses). The A1 gets it over FTPS and needs **LAN Only** plus **Developer mode**; it prints from the external spool.
 - Bed temperature uses the textured PEI plate that ships with both printers.
 
+### 3D preview
+
+The model and the sliced result show in 3D on the printer's build plate, drawn to scale (256 × 256 mm with a 10 mm grid and the full print space outlined), so you can see how much room a part takes. Drag to turn, pinch to zoom, two fingers to move, double-tap to jump between the whole plate and a close-up. After slicing, switch between **Sliced** and **Model** and drag the layer slider to see the print build up. **Full screen** opens it on its own screen.
+
 ## Alerts and print watch
 
 Open **Settings → Alerts and print watch**.
