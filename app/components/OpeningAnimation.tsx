@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { AccessibilityInfo, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { useEffect } from 'react';
+import { AccessibilityInfo, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 import Animated, {
   Easing,
   interpolate,
@@ -10,6 +11,8 @@ import Animated, {
   withDelay,
   withTiming,
 } from 'react-native-reanimated';
+
+import { WORDMARK } from '@/constants/wordmark';
 
 // Spoolink's opening: on a carbon screen a nozzle prints the "L" layer by
 // layer, bottom to top. Then the nozzle lifts away, the L shrinks into the
@@ -32,8 +35,6 @@ const LAYERS = [
 ];
 const N = LAYERS.length;
 
-const FONT = 64; // wordmark size
-const SMALL = (FONT * 0.78) / LH; // L in the wordmark is about cap height
 const BIG = 0.62; // L while printing, as a share of the screen's short side
 
 function Layer({ i, p, s }: { i: number; p: SharedValue<number>; s: number }) {
@@ -51,24 +52,25 @@ function Layer({ i, p, s }: { i: number; p: SharedValue<number>; s: number }) {
 
 export function OpeningAnimation({ onDone }: { onDone: () => void }) {
   const { width, height } = useWindowDimensions();
-  // Where the L's place in the wordmark is on screen: the centred row's
-  // position plus the slot's position inside the row.
-  const [rowAt, setRowAt] = useState<{ x: number; y: number } | null>(null);
-  const [slotAt, setSlotAt] = useState<{ x: number; y: number } | null>(null);
-  const slot = rowAt && slotAt ? { x: rowAt.x + slotAt.x, y: rowAt.y + slotAt.y } : null;
+  // The wordmark is drawn from fixed shapes, so the L's place in it is known.
+  const W = Math.min(width * 0.78, 360);
+  const f = W / WORDMARK.box.w;
+  const H = WORDMARK.box.h * f;
+  const top0 = height / 2 - H / 2 - 14;
+  const left0 = (width - W) / 2;
+  const slot = { x: left0 + (WORDMARK.L.x - WORDMARK.box.x) * f, y: top0 + (WORDMARK.L.y - WORDMARK.box.y) * f };
   const p = useSharedValue(0); // layers printed, 0..N
   const q = useSharedValue(0); // printing (0) to wordmark (1)
   const tag = useSharedValue(0);
   const fade = useSharedValue(1);
 
-  const s = SMALL; // L drawn at wordmark size, scaled up while printing
+  const s = (WORDMARK.L.h * f) / LH; // L drawn at wordmark size, scaled up while printing
   const big = (Math.min(width, height) * BIG) / (LH * s);
   const lw = LW * s, lh = LH * s;
 
   const finish = () => onDone();
 
   useEffect(() => {
-    if (!slot) return;
     let cancelled = false;
     AccessibilityInfo.isReduceMotionEnabled().then((reduce) => {
       if (cancelled) return;
@@ -84,7 +86,7 @@ export function OpeningAnimation({ onDone }: { onDone: () => void }) {
     });
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [!!slot]);
+  }, []);
 
   const skip = () => {
     fade.value = withTiming(0, { duration: 200 }, (done) => { if (done) runOnJS(finish)(); });
@@ -94,7 +96,6 @@ export function OpeningAnimation({ onDone }: { onDone: () => void }) {
 
   // The big L sits centred on screen, then flies into its place in the wordmark.
   const lStyle = useAnimatedStyle(() => {
-    if (!slot) return { opacity: 0 };
     const k = q.value;
     const dx = width / 2 - (slot.x + lw / 2);
     const dy = height / 2 - (slot.y + lh / 2) + lh * big * 0.08;
@@ -125,25 +126,27 @@ export function OpeningAnimation({ onDone }: { onDone: () => void }) {
   return (
     <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: CARBON, zIndex: 1000 }, root]}>
       <Pressable style={StyleSheet.absoluteFill} onPress={skip} accessibilityLabel="Spoolink. Tap to continue." accessibilityRole="button">
-        <View style={styles.center} pointerEvents="none">
-          <View style={styles.row} onLayout={(e) => { const { x, y } = e.nativeEvent.layout; setRowAt({ x, y }); }}>
-            <Animated.Text style={[styles.word, left]}>spoo</Animated.Text>
-            <View
-              style={{ width: lw, height: lh, marginHorizontal: FONT * 0.06, marginBottom: FONT * 0.04, alignSelf: 'flex-end' }}
-              onLayout={(e) => { const { x, y } = e.nativeEvent.layout; setSlotAt({ x, y }); }}
-            />
-            <Animated.Text style={[styles.word, right]}>ink</Animated.Text>
-          </View>
-          <Animated.Text style={[styles.tag, tagline]}>Every printer. One connection.</Animated.Text>
+        <View pointerEvents="none" style={{ position: 'absolute', left: left0, top: top0, width: W, height: H }}>
+          <Animated.View style={[StyleSheet.absoluteFill, left]}>
+            <Svg width={W} height={H} viewBox={`${WORDMARK.box.x} ${WORDMARK.box.y} ${WORDMARK.box.w} ${WORDMARK.box.h}`}>
+              <Path d={WORDMARK.spoo} fill={PORCELAIN} />
+            </Svg>
+          </Animated.View>
+          <Animated.View style={[StyleSheet.absoluteFill, right]}>
+            <Svg width={W} height={H} viewBox={`${WORDMARK.box.x} ${WORDMARK.box.y} ${WORDMARK.box.w} ${WORDMARK.box.h}`}>
+              <Path d={WORDMARK.ink} fill={PORCELAIN} />
+            </Svg>
+          </Animated.View>
         </View>
-        {slot ? (
+        <Animated.Text pointerEvents="none" style={[styles.tag, { position: 'absolute', left: 0, right: 0, top: top0 + H + 18, textAlign: 'center' }, tagline]}>Every printer. One connection.</Animated.Text>
+        {(
           <Animated.View pointerEvents="none" style={[{ position: 'absolute', left: slot.x, top: slot.y, width: lw, height: lh }, lStyle]}>
             {LAYERS.map((_, i) => <Layer key={i} i={i} p={p} s={s} />)}
             <Animated.View style={[{ position: 'absolute', left: 0, top: 0 }, nozzle]}>
               <Nozzle s={s} />
             </Animated.View>
           </Animated.View>
-        ) : null}
+        )}
       </Pressable>
     </Animated.View>
   );
@@ -164,8 +167,5 @@ function Nozzle({ s }: { s: number }) {
 }
 
 const styles = StyleSheet.create({
-  center: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, alignItems: 'center', justifyContent: 'center', gap: 14 },
-  row: { flexDirection: 'row', alignItems: 'flex-end' },
-  word: { color: PORCELAIN, fontSize: FONT, fontWeight: '800', letterSpacing: -FONT * 0.045, lineHeight: FONT * 1.1 },
   tag: { color: '#9AA5B4', fontSize: 14, letterSpacing: 2.2, fontWeight: '500' },
 });

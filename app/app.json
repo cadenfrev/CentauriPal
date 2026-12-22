@@ -2,7 +2,7 @@
   "expo": {
     "name": "Spoolink",
     "slug": "centauri-anywhere",
-    "version": "2.0.0",
+    "version": "2.0.1",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": ["centaurianywhere", "spoolink"],
@@ -27,7 +27,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 21
+      "versionCode": 22
     },
     "web": {
       "bundler": "metro",
