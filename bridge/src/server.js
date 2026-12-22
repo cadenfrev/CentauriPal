@@ -308,7 +308,7 @@ async function handleApi(req, res, url) {
       const first = registry.first();
       let frame = null;
       try { frame = first ? await registry.driver(first.id)?.camera.snapshot() : null; } catch { /* no camera */ }
-      const r = await watcher.push({ title: 'Centauri Anywhere test', message: 'Alerts are working. You\'ll get a message like this when something needs you.', priority: 3, tags: 'bell', frame });
+      const r = await watcher.push({ title: 'Spoolink test', message: 'Alerts are working. You\'ll get a message like this when something needs you.', priority: 3, tags: 'bell', frame });
       if (!r.sent) return send(res, 400, { error: 'Set an ntfy topic first' });
       return send(res, 200, r);
     }
@@ -408,7 +408,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '1.8.1',
+    version: '2.0.0',
   };
 }
 
@@ -536,7 +536,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '1.8.1', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.0.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.
@@ -566,6 +566,10 @@ const server = http.createServer(async (req, res) => {
       if (auth !== 'ok') return send(res, auth === 'locked' ? 429 : 401, 'Unauthorized');
       return serveFile(res, path.join(publicDir, url.pathname.slice(1) + '.html'));
     }
+    if (url.pathname.startsWith('/brand/')) {
+      const f = safeJoin(path.join(publicDir, 'brand'), url.pathname.slice('/brand/'.length));
+      return f ? serveFile(res, f, 'public, max-age=86400') : send(res, 404, 'not found');
+    }
     if (url.pathname.startsWith('/vendor/three/')) {
       const f = safeJoin(threeDir, url.pathname.slice('/vendor/three/'.length));
       return f ? serveFile(res, f, 'public, max-age=604800') : send(res, 404, 'not found');
@@ -583,7 +587,7 @@ const server = http.createServer(async (req, res) => {
       if (f && fs.existsSync(f) && fs.statSync(f).isFile()) return serveFile(res, f, url.pathname.includes('/_expo/') ? 'public, max-age=31536000, immutable' : 'no-cache');
       return serveFile(res, path.join(config.appDir, 'index.html'));
     }
-    return send(res, 200, 'Centauri Anywhere bridge is running. Open the app and connect to this address.');
+    return send(res, 200, 'Spoolink bridge is running. Open the app and connect to this address.');
   } catch (e) {
     if (!res.headersSent) send(res, e.status || 500, { error: e.message });
     else res.end();
@@ -655,7 +659,7 @@ async function keepFunnelOn() {
 }
 
 server.listen(config.port, config.host, () => {
-  log.info(`Centauri Anywhere bridge listening on http://${config.host}:${config.port}`);
+  log.info(`Spoolink bridge listening on http://${config.host}:${config.port}`);
   log.info(`Connect your phone: open http://localhost:${config.port}/setup on this computer`);
   log.info(`Data folder: ${config.dataDir}`);
   firstRun();

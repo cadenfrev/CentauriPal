@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "Centauri Anywhere",
+    "name": "Spoolink",
     "slug": "centauri-anywhere",
-    "version": "1.8.1",
+    "version": "2.0.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": "centaurianywhere",
+    "scheme": ["centaurianywhere", "spoolink"],
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
@@ -15,28 +15,28 @@
           "NSAllowsArbitraryLoads": true,
           "NSAllowsLocalNetworking": true
         },
-        "NSLocalNetworkUsageDescription": "Centauri Anywhere connects to your printer bridge on your home network."
+        "NSLocalNetworkUsageDescription": "Spoolink connects to your printer bridge on your home network."
       }
     },
     "android": {
       "adaptiveIcon": {
-        "backgroundColor": "#0f1115",
+        "backgroundColor": "#111820",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 20
+      "versionCode": 21
     },
     "web": {
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/images/favicon.png",
-      "name": "Centauri Anywhere",
-      "shortName": "Centauri",
-      "themeColor": "#0f1115",
-      "backgroundColor": "#0f1115"
+      "name": "Spoolink",
+      "shortName": "Spoolink",
+      "themeColor": "#111820",
+      "backgroundColor": "#111820"
     },
     "plugins": [
       "expo-router",
@@ -60,7 +60,7 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#0f1115"
+          "backgroundColor": "#111820"
         }
       ],
       [

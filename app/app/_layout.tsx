@@ -3,10 +3,11 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { Platform } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, View } from 'react-native';
 import 'react-native-reanimated';
 
+import { OpeningAnimation } from '@/components/OpeningAnimation';
 import { ThemeTransitionProvider } from '@/components/ThemeToggle';
 import { useColorScheme } from '@/components/useColorScheme';
 import palette from '@/constants/Colors';
@@ -31,18 +32,27 @@ export default function RootLayout() {
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
 
+  // The opening animation plays once each time the app starts.
+  const [opening, setOpening] = useState(true);
+
   useEffect(() => {
     if (error) throw error;
   }, [error]);
 
+  // The animation starts on the same carbon colour as the launch screen.
+  useEffect(() => { SplashScreen.hideAsync().catch(() => {}); }, []);
+
   return (
-    <SettingsProvider>
-      <PrintersProvider>
-        <FilamentProvider>
-          <RootLayoutNav fontsLoaded={loaded} />
-        </FilamentProvider>
-      </PrintersProvider>
-    </SettingsProvider>
+    <View style={{ flex: 1, backgroundColor: '#111820' }}>
+      <SettingsProvider>
+        <PrintersProvider>
+          <FilamentProvider>
+            <RootLayoutNav fontsLoaded={loaded} />
+          </FilamentProvider>
+        </PrintersProvider>
+      </SettingsProvider>
+      {opening ? <OpeningAnimation onDone={() => setOpening(false)} /> : null}
+    </View>
   );
 }
 

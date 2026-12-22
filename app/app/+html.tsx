@@ -16,7 +16,7 @@ export default function Root({ children }: { children: ReactNode }) {
         <meta name="mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-title" content="Centauri" />
         <meta name="theme-color" content="#0f1115" />
-        <title>Centauri Anywhere</title>
+        <title>Spoolink</title>
 
         {/*
           Disable body scrolling on web. This makes ScrollView components work closer to how they do on native.

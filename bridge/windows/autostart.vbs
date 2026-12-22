@@ -1,4 +1,4 @@
-' Starts Centauri Anywhere when you sign in to Windows.
+' Starts Spoolink when you sign in to Windows.
 Dim sh, script
 Set sh = CreateObject("WScript.Shell")
 script = sh.ExpandEnvironmentStrings("%LOCALAPPDATA%") & "\CentauriAnywhere\start-bridge.vbs"

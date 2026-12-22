@@ -50,8 +50,8 @@ jobs:
         run: |
           VERSION=$(node -p "require('./app.json').expo.version")
           mkdir -p ../dist
-          cp android/app/build/outputs/apk/release/app-release.apk "../dist/CentauriAnywhere-${VERSION}-${GITHUB_RUN_NUMBER}.apk"
-          echo "APK_NAME=CentauriAnywhere-${VERSION}-${GITHUB_RUN_NUMBER}.apk" >> "$GITHUB_ENV"
+          cp android/app/build/outputs/apk/release/app-release.apk "../dist/Spoolink-${VERSION}-${GITHUB_RUN_NUMBER}.apk"
+          echo "APK_NAME=Spoolink-${VERSION}-${GITHUB_RUN_NUMBER}.apk" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -64,6 +64,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "build-${GITHUB_RUN_NUMBER}" "../dist/${APK_NAME}" \
-            --title "Centauri Anywhere build ${GITHUB_RUN_NUMBER}" \
+            --title "Spoolink build ${GITHUB_RUN_NUMBER}" \
             --notes "Android APK. On your phone, tap the .apk below and allow installs from your browser if asked." \
             --latest

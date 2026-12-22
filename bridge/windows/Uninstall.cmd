@@ -1,14 +1,17 @@
 @echo off
 setlocal EnableExtensions
-title Remove Centauri Anywhere
+title Remove Spoolink
 set "APP=%LOCALAPPDATA%\CentauriAnywhere"
 echo.
-echo   This removes the Centauri Anywhere bridge from this computer.
+echo   This removes the Spoolink bridge from this computer.
 choice /c YN /n /m "  Also delete your saved printers, projects and history? [Y/N] "
 set "KEEP=1"
 if not errorlevel 2 set "KEEP=0"
 curl.exe -s -m 3 -X POST http://localhost:8787/setup/quit >nul 2>&1
 timeout /t 2 /nobreak >nul
+del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Spoolink.vbs" >nul 2>&1
+del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Spoolink setup.url" >nul 2>&1
+del "%USERPROFILE%\Desktop\Spoolink setup.url" >nul 2>&1
 del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\Centauri Anywhere.vbs" >nul 2>&1
 del "%APPDATA%\Microsoft\Windows\Start Menu\Programs\Centauri Anywhere setup.url" >nul 2>&1
 del "%USERPROFILE%\Desktop\Centauri Anywhere setup.url" >nul 2>&1

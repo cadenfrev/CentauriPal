@@ -93,7 +93,7 @@ export async function fetchPreview(rawUrl, { timeoutMs = 8000 } = {}) {
       const res = await fetch(current, {
         redirect: 'manual',
         signal: AbortSignal.timeout(timeoutMs),
-        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; CentauriAnywhere/1.3; link preview)', Accept: 'text/html,application/xhtml+xml' },
+        headers: { 'User-Agent': 'Mozilla/5.0 (compatible; Spoolink/1.8; link preview)', Accept: 'text/html,application/xhtml+xml' },
       });
       if (res.status >= 300 && res.status < 400 && res.headers.get('location')) {
         current = new URL(res.headers.get('location'), current);

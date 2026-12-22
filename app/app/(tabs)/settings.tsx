@@ -42,7 +42,7 @@ export default function SettingsScreen() {
     try {
       const api = client({ url, token: token.trim() });
       const h = await api.health();
-      if (!h?.ok) throw new Error('That address is not a Centauri Anywhere bridge.');
+      if (!h?.ok) throw new Error('That address is not a Spoolink bridge.');
       await api.printers(); // checks the token
       await settings.save({ url, token });
       await settings.setConnectionMode('bridge');
@@ -69,7 +69,7 @@ export default function SettingsScreen() {
             <Body style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
               {tab === 'local'
                 ? 'Connects straight to your printer. Nothing else to set up, but it only works while this phone is on the same Wi-Fi as the printer. Projects are kept on this phone.'
-                : 'Works from anywhere through the Centauri Anywhere helper on your home computer. Projects are shared between your phones.'}
+                : 'Works from anywhere through the Spoolink helper on your home computer. Projects are shared between your phones.'}
             </Body>
             {settings.api ? (
               <Text style={{ color: t.good, fontSize: 13, fontWeight: '600' }}>
@@ -104,7 +104,7 @@ export default function SettingsScreen() {
               </View>
             ) : (
               <View style={{ gap: 10 }}>
-                <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>Open Centauri Anywhere setup on your computer, then scan its QR code or type its 6-digit code.</Body>
+                <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>Open Spoolink setup on your computer, then scan its QR code or type its 6-digit code.</Body>
                 <Button title="Connect to my computer" icon="computer" onPress={() => router.push('/pair')} />
               </View>
             )}
@@ -234,7 +234,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Centauri Anywhere 1.7.0</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Spoolink 1.7.0</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

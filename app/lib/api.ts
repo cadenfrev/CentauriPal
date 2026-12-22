@@ -343,7 +343,7 @@ export function client(conn: Connection): Client {
         },
       });
     } catch (e: any) {
-      throw new ApiError(e?.name === 'AbortError' ? 'Your computer took too long to answer.' : 'Could not reach your computer. Check that it is on and Centauri Anywhere is running there.', 0);
+      throw new ApiError(e?.name === 'AbortError' ? 'Your computer took too long to answer.' : 'Could not reach your computer. Check that it is on and Spoolink is running there.', 0);
     } finally {
       clearTimeout(timer);
     }

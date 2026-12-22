@@ -351,7 +351,7 @@ export class Slicer {
     if (!this.orca) this.refresh();
     return this.orca ? { ok: true, profiles: Object.keys(MACHINES) } : {
       ok: false,
-      reason: 'The slicer isn\'t installed on your computer yet. On the computer, open the Centauri Anywhere setup page and press "Install slicer".',
+      reason: 'The slicer isn\'t installed on your computer yet. On the computer, open the Spoolink setup page and press "Install slicer".',
     };
   }
 

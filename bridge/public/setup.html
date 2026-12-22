@@ -3,10 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Centauri Anywhere</title>
+<title>Spoolink</title>
+<link rel="icon" href="/brand/icon-192.png">
 <style>
-  :root { --bg:#eef0f3; --card:#fff; --text:#0b0d12; --muted:#8a8f98; --border:#e6e8ec; --good:#16a34a; --bad:#e5484d; --warn:#d97706; --ink:#0b0d12; --onink:#fff; --track:#eef0f3; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#08090c; --card:#121419; --text:#f3f4f6; --muted:#868c96; --border:#1e2128; --good:#4ade80; --bad:#ff6b6b; --warn:#fbbf24; --ink:#f3f4f6; --onink:#08090c; --track:#1b1e24; } }
+  :root { --bg:#f5f7fa; --card:#fff; --text:#111820; --muted:#7a8594; --border:#e4e8ee; --good:#16a34a; --bad:#e5484d; --warn:#d97706; --ink:#111820; --onink:#f5f7fa; --track:#eef1f5; --teal:#0d9488; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#0b1016; --card:#111820; --text:#f5f7fa; --muted:#8792a2; --border:#1c2631; --good:#4ade80; --bad:#ff6b6b; --warn:#fbbf24; --ink:#f5f7fa; --onink:#111820; --track:#18222d; --teal:#2dd4bf; } }
+  .brand { display:flex; align-items:center; gap:14px; margin: 0 0 6px; }
+  .brand img { width: 52px; height: 52px; border-radius: 14px; }
+  .word { font-size: 34px; font-weight: 800; letter-spacing: -0.04em; line-height: 1; }
+  .word b { color: var(--teal); }
+  .tagline { color: var(--muted); letter-spacing: .18em; font-size: 12px; margin-top: 4px; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif; }
   main { max-width: 860px; margin: 0 auto; padding: 36px 20px 60px; }
@@ -38,14 +44,14 @@
 </head>
 <body>
 <main>
-  <h1>Centauri Anywhere</h1>
+  <div class="brand"><img src="/brand/icon-192.png" alt=""><div><div class="word">spoo<b>L</b>ink</div><div class="tagline">EVERY PRINTER. ONE CONNECTION.</div></div></div>
   <p class="sub">The bridge is running on this computer. Connect your phone below.</p>
   <div class="banner" id="paired">Phone connected. You can close this page.</div>
   <div class="grid">
     <section class="card">
       <div class="label">CONNECT YOUR PHONE</div>
       <ol class="steps">
-        <li>Open the <b>Centauri Anywhere</b> app and tap <b>Connect to my computer</b>.</li>
+        <li>Open the <b>Spoolink</b> app and tap <b>Connect to my computer</b>.</li>
         <li>Tap <b>Scan QR code</b> and point it at this code, or type the 6 digits. On iPhone, just point the Camera app at it.</li>
       </ol>
       <div class="qr" id="qr"></div>

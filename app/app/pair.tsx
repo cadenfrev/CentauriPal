@@ -64,7 +64,7 @@ export default function PairScreen() {
 
   const onScan = (text: string) => {
     const link = parsePairLink(text);
-    if (!link) { setError('That QR code is not from the Centauri Anywhere setup page.'); setPhase('idle'); return; }
+    if (!link) { setError('That QR code is not from the Spoolink setup page.'); setPhase('idle'); return; }
     connect(link);
   };
 
@@ -91,7 +91,7 @@ export default function PairScreen() {
         {handoff ? (
           <Card>
             <Label>Open the app</Label>
-            <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>If the Centauri Anywhere app is installed on this phone, open it there.</Body>
+            <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>If the Spoolink app is installed on this phone, open it there.</Body>
             <Button title="Open in the app" icon="expand" onPress={() => {
               const q = new URLSearchParams({ c: handoff.code });
               if (handoff.lan) q.set('l', handoff.lan);
@@ -107,7 +107,7 @@ export default function PairScreen() {
             <Card>
               <View style={styles.step}>
                 <View style={[styles.num, { backgroundColor: t.track }]}><Text style={[styles.numText, { color: t.text }]}>1</Text></View>
-                <Body style={styles.stepText}>On your computer, open <Text style={{ fontWeight: '700' }}>Centauri Anywhere setup</Text> (the shortcut on the desktop).</Body>
+                <Body style={styles.stepText}>On your computer, open <Text style={{ fontWeight: '700' }}>Spoolink setup</Text> (the shortcut on the desktop).</Body>
               </View>
               <View style={styles.step}>
                 <View style={[styles.num, { backgroundColor: t.track }]}><Text style={[styles.numText, { color: t.text }]}>2</Text></View>

@@ -1,4 +1,4 @@
-' Starts the Centauri Anywhere bridge in the background (no window).
+' Starts the Spoolink bridge in the background (no window).
 Option Explicit
 Dim fso, sh, base, node, logFile, env, orca
 Set fso = CreateObject("Scripting.FileSystemObject")
@@ -8,7 +8,7 @@ node = base & "\node\node.exe"
 logFile = base & "\bridge.log"
 
 If Not fso.FileExists(node) Then
-  MsgBox "Centauri Anywhere is not installed correctly. Run the installer again.", 48, "Centauri Anywhere"
+  MsgBox "Spoolink is not installed correctly. Run the installer again.", 48, "Spoolink"
   WScript.Quit 1
 End If
 

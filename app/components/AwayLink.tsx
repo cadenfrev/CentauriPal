@@ -52,8 +52,8 @@ export function AwayLink() {
       ) : (
         <Text style={{ color: t.text, fontSize: 14, lineHeight: 20 }}>
           {conn.tailscale.installed
-            ? 'To use this away from home, open Centauri Anywhere setup on your computer and press "Turn on" next to Away from home. Then come back here.'
-            : 'To use this away from home, install Tailscale on your computer, then open Centauri Anywhere setup there and press "Turn on" next to Away from home. Nothing goes on your phone.'}
+            ? 'To use this away from home, open Spoolink setup on your computer and press "Turn on" next to Away from home. Then come back here.'
+            : 'To use this away from home, install Tailscale on your computer, then open Spoolink setup there and press "Turn on" next to Away from home. Nothing goes on your phone.'}
         </Text>
       )}
     </Card>

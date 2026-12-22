@@ -1,10 +1,10 @@
 @echo off
 setlocal EnableExtensions
-title Centauri Anywhere setup
+title Spoolink setup
 cd /d "%~dp0"
 
 rem ------------------------------------------------------------------
-rem  Centauri Anywhere home bridge installer for Windows 10 and 11.
+rem  Spoolink home bridge installer for Windows 10 and 11.
 rem  No admin rights, no PowerShell. Everything goes into
 rem  %LOCALAPPDATA%\CentauriAnywhere and starts by itself when you sign in.
 rem ------------------------------------------------------------------
@@ -18,7 +18,7 @@ set "MENU=%APPDATA%\Microsoft\Windows\Start Menu\Programs"
 
 echo.
 echo   ==============================================
-echo     Centauri Anywhere - home computer setup
+echo     Spoolink - home computer setup
 echo   ==============================================
 echo.
 echo   This sets up the small helper program that lets your phone
@@ -122,12 +122,16 @@ echo         Press "Install slicer" on the setup page to try again.
 
 rem --- Start with Windows ---------------------------------------------
 echo   [5/6] Making it start when you sign in...
-copy /y "%~dp0autostart.vbs" "%STARTUP%\Centauri Anywhere.vbs" >nul
-> "%MENU%\Centauri Anywhere setup.url" (
+rem Shortcuts from before the app was called Spoolink.
+del "%STARTUP%\Centauri Anywhere.vbs" >nul 2>&1
+del "%MENU%\Centauri Anywhere setup.url" >nul 2>&1
+del "%USERPROFILE%\Desktop\Centauri Anywhere setup.url" >nul 2>&1
+copy /y "%~dp0autostart.vbs" "%STARTUP%\Spoolink.vbs" >nul
+> "%MENU%\Spoolink setup.url" (
   echo [InternetShortcut]
   echo URL=http://localhost:%PORT%/setup
 )
-if exist "%USERPROFILE%\Desktop" copy /y "%MENU%\Centauri Anywhere setup.url" "%USERPROFILE%\Desktop\" >nul
+if exist "%USERPROFILE%\Desktop" copy /y "%MENU%\Spoolink setup.url" "%USERPROFILE%\Desktop\" >nul
 
 rem --- Tailscale Funnel so the phone works away from home ------------
 echo   [6/6] Away-from-home access
@@ -151,7 +155,7 @@ echo         If the setup page shows "Allow in Tailscale", press it once.
 
 rem --- Start it now ---------------------------------------------------
 echo.
-echo   Starting Centauri Anywhere...
+echo   Starting Spoolink...
 wscript.exe //nologo "%APP%\start-bridge.vbs"
 set /a TRIES=0
 :wait
@@ -178,7 +182,7 @@ echo   If Windows asks whether Node.js may use the network, tick
 echo   "Private networks" and choose Allow.
 echo.
 echo   You can open the setup page again from the desktop shortcut
-echo   "Centauri Anywhere setup".
+echo   "Spoolink setup".
 echo.
 pause
 exit /b 0

@@ -35,7 +35,7 @@ export function parsePairLink(text: string): PairLink | null {
   return { code: m[1], lan: get('l'), pub: get('u') };
 }
 
-// True when a Centauri Anywhere bridge answers at this address.
+// True when a Spoolink bridge answers at this address.
 export async function isBridge(base: string, ms = 1500): Promise<boolean> {
   try {
     const r = await timed(`${normalizeUrl(base)}/api/health`, {}, ms);

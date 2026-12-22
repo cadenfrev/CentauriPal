@@ -35,8 +35,8 @@ export default function HomeScreen() {
   if (!api) {
     return (
       <View style={{ flex: 1, backgroundColor: t.background, paddingHorizontal: 20 }}>
-        <ScreenHeader eyebrow="Centauri Anywhere" title="Connect your printers" />
-        <Empty title="Not connected yet" body="Connect to the Centauri Anywhere helper on your computer to watch your printers from anywhere.">
+        <ScreenHeader eyebrow="Spoolink" title="Connect your printers" />
+        <Empty title="Not connected yet" body="Connect to the Spoolink helper on your computer to watch your printers from anywhere.">
           <Pill title="Connect to my computer" icon="computer" onPress={() => router.push('/pair')} style={{ marginTop: 8 }} />
           {Platform.OS !== 'web' ? (
             <Pill title="Home Wi-Fi only, no computer" icon="wifi" kind="soft" onPress={() => router.push('/settings')} style={{ marginTop: 4 }} />

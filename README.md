@@ -1,4 +1,4 @@
-# Centauri Anywhere
+# Spoolink
 
 Watch and control your **Elegoo Centauri Carbon** from your iPhone or Android phone, anywhere. It also keeps your projects, with their STL files (shown in 3D), notes and prints.
 
@@ -29,8 +29,8 @@ You can switch between them in Settings at any time.
 ### Windows (one double-click)
 
 1. Download `CentauriAnywhere-Windows.zip` and unzip it.
-2. Double-click **Install Centauri Anywhere.cmd**. No admin rights and no PowerShell needed. It brings its own copy of Node.js, offers to download OrcaSlicer for slicing, and makes the bridge start by itself when you sign in.
-3. A setup page opens in your browser (`http://localhost:8787/setup`, also on the desktop shortcut **Centauri Anywhere setup**). It shows a QR code, a 6-digit code, and whether your printers, slicer and away-from-home access are working.
+2. Double-click **Install Spoolink.cmd**. No admin rights and no PowerShell needed. It brings its own copy of Node.js, offers to download OrcaSlicer for slicing, and makes the bridge start by itself when you sign in.
+3. A setup page opens in your browser (`http://localhost:8787/setup`, also on the desktop shortcut **Spoolink setup**). It shows a QR code, a 6-digit code, and whether your printers, slicer and away-from-home access are working.
 
 Everything goes in `%LOCALAPPDATA%\CentauriAnywhere`. The log is `bridge.log` there. To remove it, run `Uninstall.cmd` in that folder.
 
