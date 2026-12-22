@@ -42,6 +42,7 @@ ${StrLoc}
 Var FinishText
 Var TsState
 Var TsDetail
+Var TsMsg
 Var Dlg
 Var Row1
 Var Row2
@@ -87,33 +88,44 @@ Page custom TailscalePage TailscaleLeave
 
 ; ------------------------------------------------------------------ helpers
 
-; Runs the Tailscale checker and splits "STATE|detail".
-!macro TsRun ARG
-  nsExec::ExecToStack '"$INSTDIR\node\node.exe" "$INSTDIR\bridge\tools\ts-check.js" ${ARG} ${PORT}'
+; Asks Spoolink (running in the background) about Tailscale. It answers
+; "STATE|link-or-address|message". Spoolink runs the Tailscale commands
+; itself, so they keep waiting for approvals after this page moves on.
+!macro TsRun ARG SECS
+  nsExec::ExecToStack 'curl.exe -s -f -m ${SECS} "http://localhost:${PORT}/setup/ts?do=${ARG}"'
   Pop $0
   Pop $1
+  ${If} $0 != 0
+    StrCpy $1 "NOBRIDGE||"
+  ${EndIf}
   Call ParseTs
 !macroend
 
 Function ParseTs
-  ; $1 = "STATE|detail\n"
+  ; Keep only the first line.
+  ${StrLoc} $3 $1 "$\n" ">"
+  ${If} $3 != ""
+    StrCpy $1 $1 $3
+  ${EndIf}
+  ${StrLoc} $3 $1 "$\r" ">"
+  ${If} $3 != ""
+    StrCpy $1 $1 $3
+  ${EndIf}
+  StrCpy $TsDetail ""
+  StrCpy $TsMsg ""
   ${StrLoc} $2 $1 "|" ">"
   ${If} $2 == ""
-    StrCpy $TsState "NOTAILSCALE"
-    StrCpy $TsDetail ""
+    StrCpy $TsState "NOBRIDGE"
     Return
   ${EndIf}
   StrCpy $TsState $1 $2
   IntOp $2 $2 + 1
   StrCpy $TsDetail $1 "" $2
-  ; Trim the line break.
-  ${StrLoc} $3 $TsDetail "$\r" ">"
-  ${If} $3 != ""
-    StrCpy $TsDetail $TsDetail $3
-  ${EndIf}
-  ${StrLoc} $3 $TsDetail "$\n" ">"
-  ${If} $3 != ""
-    StrCpy $TsDetail $TsDetail $3
+  ${StrLoc} $2 $TsDetail "|" ">"
+  ${If} $2 != ""
+    IntOp $3 $2 + 1
+    StrCpy $TsMsg $TsDetail "" $3
+    StrCpy $TsDetail $TsDetail $2
   ${EndIf}
 FunctionEnd
 
@@ -210,11 +222,11 @@ Function TailscalePage
 
   ${NSD_CreateLabel} 0 0 100% 20u "Three quick steps on this computer. This page checks each one for you."
   Pop $0
-  ${NSD_CreateLabel} 10u 26u 100% 12u ""
+  ${NSD_CreateLabel} 10u 22u 100% 12u ""
   Pop $Row1
-  ${NSD_CreateLabel} 10u 42u 100% 12u ""
+  ${NSD_CreateLabel} 10u 35u 100% 12u ""
   Pop $Row2
-  ${NSD_CreateLabel} 10u 58u 100% 12u ""
+  ${NSD_CreateLabel} 10u 48u 100% 12u ""
   Pop $Row3
   ; Segoe UI Symbol has the tick, arrow and circle (and normal letters), so
   ; they never show as boxes.
@@ -222,13 +234,13 @@ Function TailscalePage
   SendMessage $Row1 ${WM_SETFONT} $1 1
   SendMessage $Row2 ${WM_SETFONT} $1 1
   SendMessage $Row3 ${WM_SETFONT} $1 1
-  ${NSD_CreateButton} 10u 80u 200u 18u ""
+  ${NSD_CreateButton} 10u 64u 200u 16u ""
   Pop $Action
   ${NSD_OnClick} $Action OnTsAction
-  ${NSD_CreateButton} 216u 80u 70u 18u "Check again"
+  ${NSD_CreateButton} 216u 64u 70u 16u "Check again"
   Pop $0
   ${NSD_OnClick} $0 OnTsCheck
-  ${NSD_CreateLabel} 10u 106u 280u 34u ""
+  ${NSD_CreateLabel} 10u 85u 290u 36u ""
   Pop $Note
   ${NSD_CreateLabel} 0 -20u 100% 18u "You can skip this and click Next. Spoolink still works on your home Wi-Fi, and you can finish this later from the Spoolink page."
   Pop $0
@@ -260,34 +272,48 @@ Function OnTsCheck
 FunctionEnd
 
 Function TsRefresh
-  !insertmacro TsRun "check"
+  !insertmacro TsRun "check" 10
   Call TsShow
 FunctionEnd
 
 ; Shows a tick, an arrow for the current step, or a circle for later ones.
 Function TsShow
-  ${If} $TsState == "NOTAILSCALE"
+  ${If} $TsState == "NOBRIDGE"
+    ${NSD_SetText} $Row1 "○  1. Install Tailscale"
+    ${NSD_SetText} $Row2 "○  2. Sign in to Tailscale"
+    ${NSD_SetText} $Row3 "○  3. Turn on Tailscale Funnel (the away-from-home link)"
+    ${NSD_SetText} $Action "Start Spoolink"
+    EnableWindow $Action 1
+    ${NSD_SetText} $Note "Spoolink isn't running, so these steps can't be checked. Click Start Spoolink."
+  ${ElseIf} $TsState == "NOTAILSCALE"
     ${NSD_SetText} $Row1 "→  1. Install Tailscale"
     ${NSD_SetText} $Row2 "○  2. Sign in to Tailscale"
-    ${NSD_SetText} $Row3 "○  3. Turn on the away-from-home link"
+    ${NSD_SetText} $Row3 "○  3. Turn on Tailscale Funnel (the away-from-home link)"
     ${NSD_SetText} $Action "Download and install Tailscale"
     EnableWindow $Action 1
   ${ElseIf} $TsState == "SIGNIN"
     ${NSD_SetText} $Row1 "✓  1. Tailscale is installed"
     ${NSD_SetText} $Row2 "→  2. Sign in to Tailscale"
-    ${NSD_SetText} $Row3 "○  3. Turn on the away-from-home link"
+    ${NSD_SetText} $Row3 "○  3. Turn on Tailscale Funnel (the away-from-home link)"
     ${NSD_SetText} $Action "Sign in to Tailscale"
     EnableWindow $Action 1
   ${ElseIf} $TsState == "FUNNEL"
     ${NSD_SetText} $Row1 "✓  1. Tailscale is installed"
     ${NSD_SetText} $Row2 "✓  2. Signed in to Tailscale"
-    ${NSD_SetText} $Row3 "→  3. Turn on the away-from-home link"
-    ${NSD_SetText} $Action "Turn on the away-from-home link"
+    ${NSD_SetText} $Row3 "→  3. Turn on Tailscale Funnel (the away-from-home link)"
+    ${If} $TsDetail != ""
+      ${NSD_SetText} $Action "Open the Tailscale page to allow Funnel"
+    ${Else}
+      ${NSD_SetText} $Action "Turn on Tailscale Funnel"
+    ${EndIf}
     EnableWindow $Action 1
+    ${If} $TsMsg != ""
+      ${NSD_SetText} $Note "$TsMsg"
+    ${EndIf}
   ${Else}
     ${NSD_SetText} $Row1 "✓  1. Tailscale is installed"
     ${NSD_SetText} $Row2 "✓  2. Signed in to Tailscale"
-    ${NSD_SetText} $Row3 "✓  3. Away-from-home link is on"
+    ${NSD_SetText} $Row3 "✓  3. Tailscale Funnel is on"
     ${NSD_SetText} $Action "All set"
     EnableWindow $Action 0
     ${NSD_SetText} $Note "Your phone can reach Spoolink from anywhere at:$\r$\n$TsDetail$\r$\nClick Next."
@@ -298,7 +324,13 @@ Function OnTsAction
   Pop $0
   StrCpy $Busy 1
   EnableWindow $Action 0
-  ${If} $TsState == "NOTAILSCALE"
+  ${If} $TsState == "NOBRIDGE"
+    ${NSD_SetText} $Note "Starting Spoolink..."
+    Exec '"$SYSDIR\wscript.exe" //nologo "$INSTDIR\start-bridge.vbs"'
+    Call WaitForSpoolink
+    !insertmacro TsRun "check" 10
+    ${NSD_SetText} $Note ""
+  ${ElseIf} $TsState == "NOTAILSCALE"
     ${NSD_SetText} $Note "Downloading Tailscale..."
     nsExec::Exec 'curl.exe -L -s -f -m 300 -o "$TEMP\tailscale-setup.exe" https://pkgs.tailscale.com/stable/tailscale-setup-latest.exe'
     Pop $0
@@ -311,7 +343,7 @@ Function OnTsAction
     ${EndIf}
   ${ElseIf} $TsState == "SIGNIN"
     ${NSD_SetText} $Note "Opening Tailscale sign-in..."
-    !insertmacro TsRun "login"
+    !insertmacro TsRun "login" 30
     ${If} $TsDetail != ""
       ExecShell "open" "$TsDetail"
       ${NSD_SetText} $Note "Sign in in the browser window that opened (Google, Microsoft, Apple or GitHub all work). This page notices by itself."
@@ -319,15 +351,21 @@ Function OnTsAction
       ${NSD_SetText} $Note "Open Tailscale from the Start menu or the tray and choose Log in. This page notices by itself."
     ${EndIf}
   ${ElseIf} $TsState == "FUNNEL"
-    ${NSD_SetText} $Note "Turning on the away-from-home link..."
-    !insertmacro TsRun "funnel"
+    ${NSD_SetText} $Note "Turning on Tailscale Funnel. This can take up to half a minute..."
+    !insertmacro TsRun "funnel" 45
     ${If} $TsState == "READY"
       ${NSD_SetText} $Note ""
     ${ElseIf} $TsDetail != ""
       ExecShell "open" "$TsDetail"
-      ${NSD_SetText} $Note "Tailscale asks you to allow this once. In the browser window that opened, press Allow (or Enable). This page notices by itself."
+      ${If} $TsMsg != ""
+        ${NSD_SetText} $Note "$TsMsg"
+      ${Else}
+        ${NSD_SetText} $Note "Tailscale needs your OK once to turn on Funnel and HTTPS for your account. In the browser window that opened, sign in if asked and press Enable / Allow. This page ticks the step by itself."
+      ${EndIf}
+    ${ElseIf} $TsMsg != ""
+      ${NSD_SetText} $Note "Funnel isn't on yet. Tailscale says: $TsMsg"
     ${Else}
-      ${NSD_SetText} $Note "Tailscale is still working on it. Give it a minute, or click Check again."
+      ${NSD_SetText} $Note "Tailscale is still working on it. Give it a minute, then click Check again."
     ${EndIf}
   ${EndIf}
   Call TsShow

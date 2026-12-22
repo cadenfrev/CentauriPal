@@ -17,7 +17,7 @@ import { ADVANCED } from './advanced.js';
 import { Watcher } from './watch.js';
 import QRCode from 'qrcode';
 import { OrcaInstaller } from './orcaInstall.js';
-import { Pairing, isLocalRequest, lanUrls, tailscaleState, enableFunnel } from './pairing.js';
+import { Pairing, isLocalRequest, lanUrls, tailscaleState, enableFunnel, startTailscaleLogin } from './pairing.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(here, '../public');
@@ -408,7 +408,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '2.0.2',
+    version: '2.0.3',
   };
 }
 
@@ -536,7 +536,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.0.2', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.0.3', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.
@@ -556,6 +556,7 @@ const server = http.createServer(async (req, res) => {
       if (url.pathname === '/setup/quit' && req.method === 'POST') { send(res, 200, { ok: true }); setTimeout(() => { registry.stopAll(); process.exit(0); }, 200); return; }
       if (url.pathname === '/setup/install-slicer' && req.method === 'POST') { orcaInstaller.start(); return send(res, 200, await setupInfo()); }
       if (url.pathname === '/setup/new-code' && req.method === 'POST') { pairing.rotate(); return send(res, 200, await setupInfo()); }
+      if (url.pathname === '/setup/ts') return send(res, 200, await tailscaleStep(url.searchParams.get('do') || 'check'));
       if (url.pathname === '/setup/funnel' && req.method === 'POST') { const r = await enableFunnel(config.port); return send(res, 200, { ...r, info: await setupInfo() }); }
       return send(res, 404, 'not found');
     }
@@ -641,21 +642,64 @@ setInterval(() => {
 // again every 10 minutes. `--bg` makes Tailscale remember it across
 // restarts. If the tailnet still has to allow Funnel, Tailscale gives an
 // approval link, which the setup page shows.
-let funnelAuto = { link: null, at: 0, busy: false, message: null };
+let funnelAuto = { link: null, at: 0, busy: null, message: null };
 async function keepFunnelOn() {
-  if (funnelAuto.busy || process.env.NO_AUTO_FUNNEL) return;
-  funnelAuto.busy = true;
-  try {
+  if (process.env.NO_AUTO_FUNNEL) return;
+  await turnOnFunnel();
+}
+
+// One Funnel attempt at a time; callers that arrive meanwhile share it.
+function turnOnFunnel() {
+  if (funnelAuto.busy) return funnelAuto.busy;
+  funnelAuto.busy = (async () => {
     const ts = await tailscaleState(config.port).catch(() => ({}));
-    if (!ts.installed || !ts.loggedIn || ts.funnel || ts.manual) { if (ts.funnel) funnelAuto.link = null; return; }
+    if (!ts.installed || !ts.loggedIn || ts.funnel || ts.manual) { if (ts.funnel) funnelAuto = { ...funnelAuto, link: null, message: null }; return; }
     // An approval is waiting: don't start another CLI run for a while.
     if (funnelAuto.link && Date.now() - funnelAuto.at < 9 * 60_000) return;
     log.info?.('[funnel] turning on Away from home');
     const r = await enableFunnel(config.port);
     funnelAuto = { ...funnelAuto, link: r.link || null, at: Date.now(), message: r.ok ? null : r.message };
     if (r.ok) log.info?.('[funnel] on');
-    else if (r.link) log.info?.('[funnel] waiting for approval in Tailscale: open the setup page');
-  } finally { funnelAuto.busy = false; }
+    else if (r.link) log.info?.(`[funnel] waiting for approval in Tailscale: ${r.link}`);
+    else log.warn?.(`[funnel] not on yet: ${r.message}`);
+  })().finally(() => { funnelAuto.busy = null; });
+  return funnelAuto.busy;
+}
+
+// For the Windows installer's "away from home" page. Plain text:
+//   STATE|link-or-address|message
+// STATE is NOTAILSCALE, SIGNIN, FUNNEL or READY. do=login starts the sign-in
+// and do=funnel turns Funnel on; both hand back the link to open, if any.
+// The Tailscale CLI runs here in the long-running bridge, so it can keep
+// waiting for an approval after the installer has moved on.
+async function tailscaleStep(action) {
+  const line = (state, detail = '', msg = '') => `${state}|${detail || ''}|${String(msg || '').replace(/[|\r\n]+/g, ' ').trim().slice(0, 300)}\n`;
+  let ts = await tailscaleState(config.port).catch(() => ({ installed: false }));
+  if (!ts.installed) return line('NOTAILSCALE');
+  if (!ts.loggedIn) {
+    if (action !== 'login') return line('SIGNIN');
+    const link = await startTailscaleLogin();
+    return line('SIGNIN', link, link ? '' : 'Tailscale did not give a sign-in link.');
+  }
+  if (ts.funnel) return line('READY', ts.url);
+  if (action !== 'funnel' && !funnelAuto.link && !funnelAuto.busy && Date.now() - funnelAuto.at > 60_000) {
+    // Just signed in: start on Funnel straight away so the approval link is
+    // ready by the next check.
+    turnOnFunnel();
+  } else if (action === 'funnel') {
+    // A fresh try when asked, unless an approval link is still waiting.
+    if (!funnelAuto.link || Date.now() - funnelAuto.at > 9 * 60_000) funnelAuto.link = null;
+    await turnOnFunnel();
+    ts = await tailscaleState(config.port).catch(() => ts);
+    if (ts.funnel) return line('READY', ts.url);
+  }
+  // Old tailnets whose access rules don't allow Funnel: Tailscale only
+  // points at a help page, so open the rules editor with the line to add.
+  if (/no-funnel/.test(funnelAuto.link || '')) {
+    return line('FUNNEL', 'https://login.tailscale.com/admin/acls/file',
+      'Your Tailscale access rules do not allow Funnel yet. In the page that opened, add this inside the outer braces and press Save:  "nodeAttrs": [{"target": ["autogroup:member"], "attr": ["funnel"]}],');
+  }
+  return line('FUNNEL', funnelAuto.link, funnelAuto.link ? '' : funnelAuto.message);
 }
 
 server.listen(config.port, config.host, () => {

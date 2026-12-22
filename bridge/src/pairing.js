@@ -135,6 +135,42 @@ export async function tailscaleState(port) {
   return { installed: true, loggedIn: true, name, funnel, url: funnel ? `https://${name}` : null };
 }
 
+// The link Tailscale prints for a step that needs you: approving Funnel or
+// HTTPS for the tailnet (login.tailscale.com/f/...), or a help page such as
+// tailscale.com/s/no-funnel when the tailnet's policy blocks Funnel.
+export function tailscaleLink(text) {
+  const urls = String(text).match(/https:\/\/[^\s"'<>]*tailscale\.com\/[^\s"'<>]*/g) || [];
+  const u = urls.find((x) => x.includes('login.tailscale.com')) || urls[0];
+  return u ? u.replace(/[.,;:)\]]+$/, '') : null;
+}
+
+// Starts Tailscale's sign-in and hands back the link to open. The CLI keeps
+// running in the bridge and finishes by itself once you sign in.
+let loginRun = null;
+export function startTailscaleLogin() {
+  if (loginRun && Date.now() - loginRun.at < 5 * 60_000 && loginRun.link) return Promise.resolve(loginRun.link);
+  return new Promise((resolve) => {
+    let text = '';
+    let done = false;
+    let child;
+    const finish = (link) => { if (!done) { done = true; if (link) loginRun = { link, at: Date.now() }; resolve(link); } };
+    try {
+      child = spawn(findTailscale(), ['up', '--timeout=0s'], { windowsHide: true });
+    } catch { finish(null); return; }
+    const killer = setTimeout(() => child.kill(), 15 * 60_000);
+    const onData = (d) => {
+      text += d;
+      const link = text.match(/https:\/\/login\.tailscale\.com\/\S+/)?.[0];
+      if (link) finish(link);
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', () => { clearTimeout(killer); finish(null); });
+    child.on('close', () => { clearTimeout(killer); loginRun = null; finish(null); });
+    setTimeout(() => finish(null), 20_000);
+  });
+}
+
 // Turns on Funnel for the bridge port. The first time, Tailscale may print a
 // link to approve Funnel for the tailnet; that link is passed back.
 // Runs `tailscale funnel --bg PORT`. When Funnel still has to be allowed for
@@ -156,7 +192,7 @@ export function enableFunnel(port) {
     const killer = setTimeout(() => child.kill(), 10 * 60_000);
     const onData = (d) => {
       text += d;
-      const link = text.match(/https:\/\/login\.tailscale\.com\/\S+/)?.[0];
+      const link = tailscaleLink(text);
       if (link) finish({ ok: false, pending: true, link, message: text.trim().slice(0, 600) });
     };
     child.stdout.on('data', onData);
