@@ -1,6 +1,7 @@
 // The list of printers the bridge talks to, kept in data/printers.json.
 // Access codes stay in that file and are never sent back to the app.
 import fs from 'node:fs';
+import { replaceFile } from './safeFile.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import dgram from 'node:dgram';
@@ -82,7 +83,7 @@ export class PrinterRegistry extends EventEmitter {
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ printers: this.list }, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    replaceFile(tmp, this.file);
   }
 
   startAll() { for (const p of this.list) this.startDriver(p); }

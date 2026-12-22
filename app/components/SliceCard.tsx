@@ -96,7 +96,9 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
       setJob(j);
       follow(j.id);
     } catch (e: any) {
-      notify('Could not slice', e.message);
+      if (e.status === 402) {
+        if (await confirm('Spoolink Pro', e.message, 'See options')) router.push('/pro');
+      } else notify('Could not slice', e.message);
     } finally { setBusy(false); }
   };
 

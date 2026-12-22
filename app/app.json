@@ -2,7 +2,7 @@
   "expo": {
     "name": "Spoolink",
     "slug": "centauri-anywhere",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": [
@@ -30,7 +30,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 24
+      "versionCode": 25
     },
     "web": {
       "bundler": "metro",
@@ -82,7 +82,8 @@
           "color": "#2DD4BF"
         }
       ],
-      "expo-background-task"
+      "expo-background-task",
+      "expo-iap"
     ],
     "experiments": {
       "typedRoutes": true

@@ -2,6 +2,7 @@
 // The same rules live in app/lib/filament.ts for Home Wi-Fi mode, so keep
 // the two in step.
 import fs from 'node:fs';
+import { replaceFile } from './safeFile.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
@@ -253,7 +254,7 @@ export class FilamentStore {
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(this.book.toJSON(), null, 2));
-    fs.renameSync(tmp, this.file);
+    replaceFile(tmp, this.file);
   }
 
   // Run a change and save it.

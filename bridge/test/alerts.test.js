@@ -102,3 +102,23 @@ test('the alert carries the printer\'s own message', () => {
   assert.equal(raised[0].message, 'Unable to feed filament into the extruder. Fix it, then tap Resume in Spoolink.');
   assert.equal(raised[0].title, 'A1 paused: cube.gcode');
 });
+
+test('slicing is locked except for one free 3DBenchy', async () => {
+  const { License } = await import('../src/license.js');
+  const { ProjectStore } = await import('../src/store.js');
+  const { stlBounds } = await import('../src/stl.js');
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'lic-'));
+  const store = new ProjectStore(dataDir);
+  const lic = new License({ dataDir, store, stlBounds });
+  assert.equal(lic.canSlice('x').ok, false);
+  const b = lic.benchy();
+  assert.equal(lic.benchy().modelId, b.modelId);
+  assert.ok(store.findModel(b.modelId).model.dims);
+  assert.equal(lic.canSlice(b.modelId).freeTry, true);
+  lic.markFreeTry();
+  assert.equal(lic.canSlice(b.modelId).ok, false);
+  assert.throws(() => lic.setDev('NOPE', true), /not right/);
+  lic.unlock({ orderId: 'GPA.1' });
+  assert.equal(lic.canSlice('x').ok, true);
+  assert.equal(new License({ dataDir, store, stlBounds }).pro, true);
+});

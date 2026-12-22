@@ -1,6 +1,7 @@
 // Projects and their STL models, kept as a JSON file plus model files on disk
 // so every phone that connects to the bridge sees the same projects.
 import fs from 'node:fs';
+import { replaceFile } from './safeFile.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { stlBounds, triangleCount } from './stl.js';
@@ -59,7 +60,7 @@ export class ProjectStore {
   save() {
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify({ projects: this.projects }, null, 2));
-    fs.renameSync(tmp, this.file);
+    replaceFile(tmp, this.file);
   }
 
   // Fill in settings for models saved before settings existed.
@@ -179,7 +180,7 @@ export class ProjectStore {
     if (!fs.existsSync(this.originalPath(modelId))) fs.copyFileSync(file, this.originalPath(modelId));
     const tmp = file + '.tmp';
     fs.writeFileSync(tmp, stl);
-    fs.renameSync(tmp, file);
+    replaceFile(tmp, file);
     this.savePaint(modelId, paint);
     const m = found.model;
     m.size = stl.length;

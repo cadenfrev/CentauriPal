@@ -10,6 +10,7 @@
 // and compared with a long-running baseline so a camera that always shows
 // some false positives doesn't keep alerting.
 import fs from 'node:fs';
+import { replaceFile } from './safeFile.js';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -143,7 +144,7 @@ export class Detector {
       }
       await new Promise((r, j) => out.end((e) => (e ? j(e) : r())));
       if (hash.digest('hex') !== MODEL.sha256) { fs.rmSync(tmp, { force: true }); throw new Error('The downloaded model failed its checksum'); }
-      fs.renameSync(tmp, this.file);
+      replaceFile(tmp, this.file);
       this.download.progress = 1;
       this.log.info?.('[watch] failure model downloaded');
     })().catch((e) => {

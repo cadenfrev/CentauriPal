@@ -167,6 +167,8 @@ export type SliceJob = {
   profiles: { process: string; filament: string; exactFilament: boolean } | null;
   print?: { state: 'uploading' | 'starting' | 'started' | 'failed'; progress: number; printerId: string; printerName: string; at: string; error: string | null };
 };
+// Spoolink Pro: slicing is a one-time unlock, kept on the computer.
+export type License = { pro: boolean; unlocked: boolean; dev: boolean; productId: string; freeTry: { used: boolean; modelId: string | null; projectId: string | null } };
 export type SlicerInfo = { ok: boolean; reason?: string; profiles?: Brand[] };
 export type SlicePreview = { layers: { z: number; paths: number[][] }[]; bounds: { minX: number; minY: number; maxX: number; maxY: number; maxZ: number } | null };
 
@@ -210,6 +212,10 @@ export type PrinterWatch = {
 export type BridgeExtras = {
   slicer: () => Promise<SlicerInfo>;
   sliceModel: (modelId: string, printerId: string) => Promise<SliceJob>;
+  license: () => Promise<License>;
+  unlockPurchase: (p: { productId: string; purchaseToken: string; orderId?: string | null }) => Promise<License>;
+  setDevMode: (code: string, on: boolean) => Promise<License>;
+  tryBenchy: () => Promise<{ projectId: string; modelId: string; license: License }>;
   slices: (modelId?: string) => Promise<{ slicer: SlicerInfo; slices: SliceJob[] }>;
   slice: (id: string) => Promise<SliceJob>;
   slicePreview: (id: string) => Promise<SlicePreview>;
@@ -440,6 +446,10 @@ export function client(conn: Connection): Client {
   const extras: BridgeExtras = {
     slicer: () => call<SlicerInfo>('/api/slicer'),
     sliceModel: (modelId, printerId) => call<SliceJob>(`/api/models/${modelId}/slice`, json('POST', { printerId })),
+    license: () => call<License>('/api/license'),
+    unlockPurchase: (p) => call<License>('/api/license/unlock', json('POST', p)),
+    setDevMode: (code, on) => call<License>('/api/license/dev', json('POST', { code, on })),
+    tryBenchy: () => call('/api/license/benchy', json('POST', {})),
     slices: (modelId) => call<{ slicer: SlicerInfo; slices: SliceJob[] }>(`/api/slices${modelId ? `?modelId=${encodeURIComponent(modelId)}` : ''}`),
     slice: (id) => call<SliceJob>(`/api/slices/${id}`),
     slicePreview: (id) => call<SlicePreview>(`/api/slices/${id}/preview`, undefined, 60_000),
@@ -519,7 +529,9 @@ export function client(conn: Connection): Client {
         const xhr = new XMLHttpRequest();
         xhr.open('POST', `${base}/api/projects/${projectId}/models`);
         xhr.setRequestHeader('Authorization', `Bearer ${conn.token}`);
-        xhr.upload.onprogress = (e) => { if (e.lengthComputable && onProgress) onProgress(e.loaded / e.total); };
+        // Android can count the form's extra bytes in `loaded` but not in `total`,
+        // which once showed 200%: keep it between 0 and 1.
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0 && onProgress) onProgress(Math.max(0, Math.min(1, e.loaded / e.total))); };
         xhr.onload = () => {
           let body: any = null;
           try { body = JSON.parse(xhr.responseText); } catch {}

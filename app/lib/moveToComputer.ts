@@ -34,7 +34,7 @@ function upload(base: string, token: string, projectId: string, sourceId: string
     const xhr = new XMLHttpRequest();
     xhr.open('POST', `${base}/api/projects/${projectId}/models?from=${encodeURIComponent(sourceId)}`);
     xhr.setRequestHeader('Authorization', `Bearer ${token}`);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable && e.total > 0) onProgress(Math.max(0, Math.min(1, e.loaded / e.total))); };
     xhr.onload = () => {
       let body: any = null;
       try { body = JSON.parse(xhr.responseText); } catch {}

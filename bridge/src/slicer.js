@@ -473,6 +473,8 @@ export class Slicer {
       fs.writeFileSync(this.previewPath(job), JSON.stringify(previewFromGcode(text, 150000)));
       job.state = 'done'; job.progress = 1; job.message = 'Ready to print';
       job.finishedAt = new Date().toISOString();
+      try { job.onDone?.(job); } catch { /* not important */ }
+      delete job.onDone;
     } catch (err) {
       job.state = 'failed'; job.error = err.message || String(err); job.message = 'Slicing failed';
     } finally {

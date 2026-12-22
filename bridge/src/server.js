@@ -1,5 +1,6 @@
 import http from 'node:http';
 import fs from 'node:fs';
+import { pipeline } from 'node:stream';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +10,7 @@ import { config } from './config.js';
 import { discover } from './sdcp.js';
 import { DEFAULT_SETTINGS, ProjectStore } from './store.js';
 import { stlBounds } from './stl.js';
+import { License } from './license.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
@@ -32,6 +34,7 @@ const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
 const slicer = new Slicer({ dataDir: config.dataDir });
+const license = new License({ dataDir: config.dataDir, store, stlBounds });
 const orcaInstaller = new OrcaInstaller({ home: orcaHome(config.dataDir), log, onDone: () => slicer.refresh() });
 const pairing = new Pairing({ token: config.token, port: config.port, log });
 const watcher = new Watcher({ dataDir: config.dataDir, registry, log });
@@ -144,7 +147,9 @@ function serveFile(res, file, cache = 'no-cache') {
   fs.stat(file, (err, st) => {
     if (err || !st.isFile()) return send(res, 404, 'not found');
     res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Content-Length': st.size, 'Cache-Control': cache, ...cors });
-    fs.createReadStream(file).pipe(res);
+    // pipeline closes the file even if the phone stops the download midway,
+    // so it never stays open (Windows won't replace an open file).
+    pipeline(fs.createReadStream(file), res, () => {});
   });
 }
 
@@ -329,13 +334,24 @@ async function handleApi(req, res, url) {
     }
   }
 
+  // Spoolink Pro (slicing) and the free 3DBenchy try.
+  if (a === 'license') {
+    if (!b && m === 'GET') return send(res, 200, license.info());
+    if (b === 'unlock' && m === 'POST') { const j = await readJson(req); if (j.productId !== 'spoolink_pro' || !j.purchaseToken) return send(res, 400, { error: 'Not a Spoolink Pro purchase' }); return send(res, 200, license.unlock({ source: 'play', orderId: j.orderId })); }
+    if (b === 'dev' && m === 'POST') { const j = await readJson(req); return send(res, 200, license.setDev(j.code, j.on !== false)); }
+    if (b === 'benchy' && m === 'POST') return send(res, 200, { ...license.benchy(), license: license.info() });
+  }
+
   if (a === 'models' && b && c === 'slice' && m === 'POST') {
     const found = store.findModel(b);
     if (!found) return send(res, 404, { error: 'model not found' });
     const body = await readJson(req);
     const printer = registry.get(body.printerId) || registry.first();
     if (!printer) return send(res, 400, { error: 'Add a printer first' });
+    const allowed = license.canSlice(b);
+    if (!allowed.ok) return send(res, 402, { error: allowed.reason, locked: true, license: license.info() });
     const job = slicer.start({ stlPath: store.modelPath(b), paintPath: store.paintPath(b), model: found.model, projectId: found.project.id, printer });
+    if (allowed.freeTry) Object.defineProperty(job, 'onDone', { value: () => license.markFreeTry(), enumerable: false, configurable: true, writable: true });
     return send(res, 202, job);
   }
 
@@ -419,7 +435,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '2.2.0',
+    version: '2.3.0',
   };
 }
 
@@ -547,7 +563,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.2.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.3.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.
@@ -601,6 +617,11 @@ const server = http.createServer(async (req, res) => {
     }
     return send(res, 200, 'Spoolink bridge is running. Open the app and connect to this address.');
   } catch (e) {
+    // File system errors carry paths on this computer; say it plainly instead.
+    if (e.code && /^E[A-Z]+$/.test(e.code) && !e.status) {
+      log.warn(`[http] ${req.method} ${url.pathname}: ${e.message}`);
+      e = Object.assign(new Error(e.code === 'ENOSPC' ? 'The computer running Spoolink is out of disk space.' : ['EPERM', 'EBUSY', 'EACCES'].includes(e.code) ? 'Another program on the computer has this file open (often antivirus). Wait a moment and try again.' : `Spoolink could not read or save a file on the computer (${e.code}). Try again.`), { status: 500 });
+    }
     if (!res.headersSent) send(res, e.status || 500, { error: e.message });
     else res.end();
   }

@@ -232,11 +232,11 @@ export function ProgressButton({
   const t = useTheme();
   const active = progress != null;
   const p = useSharedValue(0);
-  useEffect(() => { p.value = withTiming(progress ?? 0, { duration: 180 }); }, [progress, p]);
+  useEffect(() => { p.value = withTiming(Math.max(0, Math.min(1, progress ?? 0)), { duration: 180 }); }, [progress, p]);
   const fill = useAnimatedStyle(() => ({ width: `${Math.max(4, p.value * 100)}%` }));
 
   if (!active) return <Pill title={title} icon={icon} onPress={onPress} />;
-  const pct = Math.round((progress ?? 0) * 100);
+  const pct = Math.round(Math.max(0, Math.min(1, progress ?? 0)) * 100);
   return (
     <FadeIn>
       <View style={[styles.progressWrap, { backgroundColor: t.track }]}>

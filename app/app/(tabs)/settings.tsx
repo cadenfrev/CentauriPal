@@ -169,6 +169,23 @@ export default function SettingsScreen() {
         ) : null}
 
         {settings.mode === 'bridge' ? (
+          <PressScale onPress={() => router.push('/pro')}>
+            <Card>
+              <View style={styles.rowBetween}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <Icon name="layers" size={18} color={t.text} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Spoolink Pro</Text>
+                    <Text style={{ color: t.muted, fontSize: 13 }}>The slicer, and a free 3DBenchy try</Text>
+                  </View>
+                </View>
+                <Icon name="chevron" size={14} color={t.muted} />
+              </View>
+            </Card>
+          </PressScale>
+        ) : null}
+
+        {settings.mode === 'bridge' ? (
           <PressScale onPress={() => router.push('/alerts')}>
             <Card>
               <View style={styles.rowBetween}>
