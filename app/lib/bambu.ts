@@ -166,6 +166,24 @@ export class BambuDirect {
     for (let i = 0; i < 20 && !this.connected; i++) await new Promise((r) => setTimeout(r, 250));
   }
   async printCmd(command: string) { await this.ready(); this.publish({ print: { sequence_id: '0', command, param: '' } }); return { ok: true }; }
+  // After a jam or runout the printer resumes only once the error is
+  // cleared, the way Bambu Studio does it.
+  async resume() {
+    await this.ready();
+    const err = Number(this.report.print_error) || 0;
+    const hms = Array.isArray(this.report.hms) && this.report.hms.length > 0;
+    const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    if (err) {
+      this.publish({ print: { sequence_id: '0', command: 'clean_print_error', subtask_id: String(this.report.subtask_id || ''), print_error: err } });
+      const hex = (err >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      this.publish({ system: { sequence_id: '0', command: 'uiop', name: 'print_error', action: 'close', source: 1, type: 'dialog', err: hex } });
+      await wait(600);
+    }
+    if (err || hms) { this.publish({ print: { sequence_id: '0', command: 'ams_control', param: 'resume' } }); await wait(600); }
+    this.publish({ print: { sequence_id: '0', command: 'resume', param: '' } });
+    setTimeout(() => this.pushAll(), 1500);
+    return { ok: true };
+  }
   async setLight(on: boolean) {
     await this.ready();
     this.publish({ system: { sequence_id: '0', command: 'ledctrl', led_node: 'chamber_light', led_mode: on ? 'on' : 'off', led_on_time: 500, led_off_time: 500, loop_times: 0, interval_time: 0 } });

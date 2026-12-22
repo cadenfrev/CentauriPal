@@ -58,8 +58,9 @@ export default function PrinterScreen() {
   const run = async (key: string, fn: () => Promise<unknown>) => {
     setBusy(key);
     try {
-      await fn();
+      const r: any = await fn();
       await refresh();
+      if (r && typeof r.note === 'string') notify('Sent to the printer', r.note);
       // Bambu printers silently ignore commands unless Developer mode is on.
       if (isBambu && key !== 'light') setTimeout(reload, 2500);
     } catch (e: any) {

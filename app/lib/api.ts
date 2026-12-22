@@ -216,6 +216,10 @@ export type BridgeExtras = {
   alerts: () => Promise<AlertsSnapshot>;
   updateAlerts: (patch: Partial<AlertSettings>) => Promise<AlertsSnapshot>;
   testAlert: () => Promise<unknown>;
+  pushInfo: (endpoint?: string) => Promise<{ publicKey: string; phones: number; subscribed: boolean }>;
+  pushSubscribe: (subscription: unknown, label: string) => Promise<{ ok: boolean; phones: number }>;
+  pushUnsubscribe: (endpoint: string) => Promise<{ ok: boolean; phones: number }>;
+  pushTest: () => Promise<unknown>;
   clearAlerts: () => Promise<AlertsSnapshot>;
   alertSnapshotUrl: (id: string) => string;
   printerWatch: (printerId: string) => Promise<PrinterWatch>;
@@ -442,6 +446,10 @@ export function client(conn: Connection): Client {
     alerts: () => call<AlertsSnapshot>('/api/alerts'),
     updateAlerts: (patch) => call<AlertsSnapshot>('/api/alerts/settings', json('PATCH', patch)),
     testAlert: () => call('/api/alerts/test', json('POST', {})),
+    pushInfo: (endpoint) => call(`/api/alerts/push${endpoint ? `?endpoint=${encodeURIComponent(endpoint)}` : ''}`),
+    pushSubscribe: (subscription, label) => call('/api/alerts/push', json('POST', { subscription, label })),
+    pushUnsubscribe: (endpoint) => call('/api/alerts/push', json('DELETE', { endpoint })),
+    pushTest: () => call('/api/alerts/push/test', json('POST', {})),
     clearAlerts: () => call<AlertsSnapshot>('/api/alerts', json('DELETE')),
     alertSnapshotUrl: (id) => `${base}/api/alerts/${id}/snapshot?${tokenQ}`,
     printerWatch: (printerId) => call<PrinterWatch>(`/api/printers/${encodeURIComponent(printerId)}/watch`),

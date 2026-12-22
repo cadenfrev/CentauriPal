@@ -304,13 +304,24 @@ async function handleApi(req, res, url) {
     if (!b && m === 'GET') return send(res, 200, watcher.snapshot());
     if (!b && m === 'DELETE') { watcher.clear(); return send(res, 200, watcher.snapshot()); }
     if (b === 'settings' && m === 'PATCH') return send(res, 200, watcher.update(await readJson(req)));
+    // Notifications straight to Spoolink on this phone (Web Push).
+    if (b === 'push') {
+      if (m === 'GET') return send(res, 200, { publicKey: watcher.phones.publicKey, phones: watcher.phones.subs.length, subscribed: watcher.phones.has(url.searchParams.get('endpoint') || '') });
+      if (m === 'POST' && c === 'test') {
+        const r = await watcher.phones.send({ title: 'Spoolink', body: 'Notifications are on. You\'ll hear from Spoolink when a printer needs you.', tag: 'test', url: '/alerts' });
+        return send(res, r.sent ? 200 : 400, r.sent ? r : { error: 'No phone has notifications turned on yet' });
+      }
+      if (m === 'POST') { const j = await readJson(req); return send(res, 200, watcher.phones.add(j.subscription, j.label)); }
+      if (m === 'DELETE') { const j = await readJson(req); return send(res, 200, watcher.phones.remove(String(j.endpoint || ''))); }
+    }
     if (b === 'test' && m === 'POST') {
       const first = registry.first();
       let frame = null;
       try { frame = first ? await registry.driver(first.id)?.camera.snapshot() : null; } catch { /* no camera */ }
+      const phones = await watcher.phones.send({ title: 'Spoolink test', body: 'Alerts are working. You\'ll get a message like this when something needs you.', tag: 'test', url: '/alerts' }).catch(() => ({ sent: 0 }));
       const r = await watcher.push({ title: 'Spoolink test', message: 'Alerts are working. You\'ll get a message like this when something needs you.', priority: 3, tags: 'bell', frame });
-      if (!r.sent) return send(res, 400, { error: 'Set an ntfy topic first' });
-      return send(res, 200, r);
+      if (!r.sent && !phones.sent) return send(res, 400, { error: 'Turn on notifications on this phone first' });
+      return send(res, 200, { ...r, phones: phones.sent });
     }
     if (b && c === 'snapshot' && m === 'GET') {
       if (!/^[a-f0-9]{12}$/.test(b)) return send(res, 404, 'not found');
@@ -408,7 +419,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '2.0.3',
+    version: '2.1.0',
   };
 }
 
@@ -536,7 +547,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.0.3', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.1.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.

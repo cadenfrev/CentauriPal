@@ -15,6 +15,7 @@ import { FilamentProvider } from '@/lib/filamentState';
 import { PrintersProvider } from '@/lib/printers';
 import { SettingsProvider, useSettings } from '@/lib/settings';
 import '@/lib/noHoldSelect';
+import { startPhoneAlerts } from '@/lib/phoneNotify';
 
 export { ErrorBoundary } from 'expo-router';
 
@@ -40,7 +41,7 @@ export default function RootLayout() {
   }, [error]);
 
   // The animation starts on the same carbon colour as the launch screen.
-  useEffect(() => { SplashScreen.hideAsync().catch(() => {}); }, []);
+  useEffect(() => { SplashScreen.hideAsync().catch(() => {}); startPhoneAlerts(); }, []);
 
   return (
     <View style={{ flex: 1, backgroundColor: '#111820' }}>

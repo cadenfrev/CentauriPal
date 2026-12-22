@@ -55,7 +55,7 @@ export class ElegooDriver extends EventEmitter {
     return r;
   }
 
-  pause() { return this.cmd(CMD.PAUSE); }
+  pause() { this.userPausedAt = Date.now(); return this.cmd(CMD.PAUSE); }
   resume() { return this.cmd(CMD.RESUME); }
   stopPrint() { return this.cmd(CMD.STOP); }
   async setLight(on) {

@@ -2,10 +2,13 @@
   "expo": {
     "name": "Spoolink",
     "slug": "centauri-anywhere",
-    "version": "2.0.1",
+    "version": "2.1.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
-    "scheme": ["centaurianywhere", "spoolink"],
+    "scheme": [
+      "centaurianywhere",
+      "spoolink"
+    ],
     "userInterfaceStyle": "automatic",
     "ios": {
       "supportsTablet": true,
@@ -27,7 +30,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 22
+      "versionCode": 23
     },
     "web": {
       "bundler": "metro",
@@ -71,7 +74,15 @@
           "recordAudioAndroid": false,
           "barcodeScannerEnabled": true
         }
-      ]
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/notification-icon.png",
+          "color": "#2DD4BF"
+        }
+      ],
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": true

@@ -1,6 +1,7 @@
-// Phone alerts (via the free ntfy app) and the camera failure check.
+// Phone alerts (straight to Spoolink, or the free ntfy app) and the camera
+// failure check.
 import { router, Stack, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Image, Linking, Platform, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PillTabs, Pill, PressScale, Toggle } from '@/components/motion';
@@ -9,6 +10,7 @@ import { useTheme } from '@/constants/Colors';
 import { AlertEvent, AlertSettings, AlertsSnapshot } from '@/lib/api';
 import { confirm, notify } from '@/lib/confirm';
 import { relativeDate } from '@/lib/format';
+import { phoneNotifyNote, phoneNotifyOn, phoneNotifySupport, turnOffPhoneNotify, turnOnPhoneNotify } from '@/lib/phoneNotify';
 import { useSettings } from '@/lib/settings';
 
 const SENS = [{ value: '0.7', label: 'Relaxed' }, { value: '1', label: 'Normal' }, { value: '1.4', label: 'Eager' }];
@@ -73,7 +75,7 @@ export default function AlertsScreen() {
 
   const test = async () => {
     setTesting(true);
-    try { await extras.testAlert(); notify('Test sent', 'Check your phone for the ntfy message.'); }
+    try { await extras.testAlert(); notify('Test sent', 'Check ntfy for the message.'); }
     catch (e: any) { notify('Could not send', e.message); }
     finally { setTesting(false); }
   };
@@ -88,11 +90,23 @@ export default function AlertsScreen() {
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={async () => { setRefreshing(true); await load(); setRefreshing(false); }} />}>
       <Stack.Screen options={{ title: 'Alerts' }} />
 
+      <PhoneCard extras={extras} />
+
+      {s ? (
+        <Card>
+          <Label>Tell me about</Label>
+          <View style={{ gap: 4 }}>
+            <Row title="Printer errors and pauses" sub="Jams, runouts, a print that paused by itself" value={s.notifyErrors} onChange={(v) => change({ notifyErrors: v })} />
+            <Row title="Print finished" sub="Time to clear the bed" value={s.notifyDone} onChange={(v) => change({ notifyDone: v })} />
+            <Row title="Possible failure" sub="When the camera check gets worried" value={s.notifyFailures} onChange={(v) => change({ notifyFailures: v })} />
+          </View>
+        </Card>
+      ) : null}
+
       <Card>
-        <Label>Phone alerts</Label>
+        <Label>ntfy app (optional)</Label>
         <Text style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
-          Alerts come through the free ntfy app (no account). Install it, pick a private topic name below, and subscribe to the same name in ntfy.
-          Anyone who knows the name can read the alerts, so keep it hard to guess.
+          If you also use the free ntfy app, alerts can go there too. Pick a private topic name and subscribe to the same name in ntfy.
         </Text>
         <View style={[styles.topicRow, { borderColor: t.border }]}>
           <TextInput
@@ -112,13 +126,6 @@ export default function AlertsScreen() {
           <Pill title="Open in ntfy" icon="bell" onPress={openNtfy} disabled={!topic} />
           <Pill kind="soft" title="Send test" onPress={test} busy={testing} disabled={!s?.ntfyTopic} />
         </View>
-        {s ? (
-          <View style={{ gap: 4, marginTop: 4 }}>
-            <Row title="Printer errors" sub="Jams, runouts, anything the printer reports" value={s.notifyErrors} onChange={(v) => change({ notifyErrors: v })} />
-            <Row title="Print finished" sub="Time to clear the bed" value={s.notifyDone} onChange={(v) => change({ notifyDone: v })} />
-            <Row title="Possible failure" sub="When the camera check gets worried" value={s.notifyFailures} onChange={(v) => change({ notifyFailures: v })} />
-          </View>
-        ) : null}
       </Card>
 
       <Card>
@@ -213,3 +220,56 @@ const styles = StyleSheet.create({
   thumb: { width: 64, height: 48, borderRadius: 10 },
   dot: { width: 7, height: 7, borderRadius: 4 },
 });
+
+// Notifications straight to Spoolink on this phone.
+function PhoneCard({ extras }: { extras: NonNullable<ReturnType<typeof useSettings>['api']>['extras'] & {} }) {
+  const t = useTheme();
+  const support = phoneNotifySupport();
+  const [on, setOn] = useState<boolean | null>(null);
+  const [key, setKey] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    extras.pushInfo().then((i) => alive && setKey(i.publicKey)).catch(() => {});
+    phoneNotifyOn(extras).then((v) => alive && setOn(v)).catch(() => alive && setOn(false));
+    return () => { alive = false; };
+  }, [extras]);
+
+  const old = !key && on === false;
+  const toggle = async () => {
+    setBusy(true);
+    try {
+      if (on) { await turnOffPhoneNotify(extras); setOn(false); }
+      else { await turnOnPhoneNotify(extras, key); setOn(true); }
+    } catch (e: any) { notify('Notifications', e.message); }
+    finally { setBusy(false); }
+  };
+  const test = async () => {
+    setTesting(true);
+    try {
+      if (Platform.OS === 'web') await extras.pushTest();
+      else await extras.testAlert().catch(() => {});
+      notify('Test sent', Platform.OS === 'web' ? 'A notification should appear in a few seconds.' : 'It shows up within 30 seconds while Spoolink is open.');
+    } catch (e: any) { notify('Could not send', e.message); }
+    finally { setTesting(false); }
+  };
+
+  return (
+    <Card>
+      <Label>Notifications on this phone</Label>
+      <Text style={{ color: t.muted, fontSize: 13, lineHeight: 19 }}>
+        {support.ok ? `Spoolink tells you when a printer jams, runs out, pauses by itself or finishes. ${phoneNotifyNote}` : support.reason}
+      </Text>
+      {support.ok ? (
+        <View style={styles.actions}>
+          <Pill title={on ? 'Turn off' : 'Turn on notifications'} kind={on ? 'soft' : undefined} icon="bell" onPress={toggle} busy={busy} disabled={on === null || (Platform.OS === 'web' && !key)} />
+          {on ? <Pill kind="soft" title="Send test" onPress={test} busy={testing} /> : null}
+        </View>
+      ) : null}
+      {support.ok && old && Platform.OS === 'web' ? <Text style={{ color: t.warn, fontSize: 13 }}>Update Spoolink on your computer to turn this on.</Text> : null}
+      {on ? <Text style={{ color: t.good, fontSize: 13 }}>On for this phone.</Text> : null}
+    </Card>
+  );
+}

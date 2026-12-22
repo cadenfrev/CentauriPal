@@ -1,12 +1,14 @@
 // Print watcher: phone alerts for printer errors, finished prints and
 // failures spotted by the camera, with an optional auto-pause.
 //
-// Alerts go to the free ntfy app (https://ntfy.sh): pick a private topic
-// name in the app, subscribe to the same topic in ntfy, done. No account.
+// Alerts go straight to Spoolink on the phone (Web Push: the iPhone
+// home-screen app and browsers, no account or other app needed), and, if
+// set up, to the free ntfy app (https://ntfy.sh).
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
+import * as webpush from 'web-push';
 import { Detector, newPrediction, updatePrediction, isFailing, riskLevel } from './detector.js';
 
 export const DEFAULT_ALERTS = {
@@ -49,6 +51,13 @@ export function suggestTopic() {
   return `printer-${crypto.randomBytes(6).toString('hex')}`;
 }
 
+// Bambu's wiki page for an HMS code, per printer family.
+function hmsLink(model, code) {
+  const m = String(model || '').toLowerCase();
+  const fam = /a1\s*mini/.test(m) ? 'a1-mini' : /a1/.test(m) ? 'A1' : /p1/.test(m) ? 'p1' : /x1/.test(m) ? 'x1' : /h2/.test(m) ? 'h2' : 'A1';
+  return `https://wiki.bambulab.com/en/${fam}/troubleshooting/hmscode/${code}`;
+}
+
 function errorText(brand, code) {
   if (!code) return null;
   if (brand === 'bambu') {
@@ -75,6 +84,7 @@ export class Watcher extends EventEmitter {
     this.prev = new Map(); // printerId -> { state, errorCode, filename }
     this.watch = new Map(); // printerId -> { pred, warned, paused, lastRun, busy, lastDetections, risk }
     this.sliceFor = () => null; // set by the server: printerId -> slice info
+    this.phones = new PhonePush({ dataDir, log });
     if (this.settings.aiWatch) this.detector.ensure();
   }
 
@@ -113,13 +123,26 @@ export class Watcher extends EventEmitter {
       const s = this.registry.status(p.id);
       if (!s) continue;
       const prev = this.prev.get(p.id);
-      const now = { state: s.state, errorCode: s.job?.errorCode || 0, filename: s.job?.filename || prev?.filename || null };
+      const now = { state: s.state, errorCode: s.job?.errorCode || 0, hms: s.job?.hms || [], filename: s.job?.filename || prev?.filename || null };
       this.prev.set(p.id, now);
       if (!prev) continue;
       const name = now.filename ? ` (${now.filename})` : '';
-      if (this.settings.notifyErrors && ((ERROR_STATES.includes(now.state) && !ERROR_STATES.includes(prev.state)) || (now.errorCode && now.errorCode !== prev.errorCode))) {
-        const code = errorText(p.brand, now.errorCode);
-        this.raise(p, { kind: 'error', title: `${p.name} needs attention`, message: `The printer reported ${code || 'an error'}${name}.`, priority: 5, tags: 'warning', snapshot: true });
+      const newHms = now.hms.filter((c) => !(prev.hms || []).includes(c));
+      const paused = ['paused', 'pausing'].includes(now.state);
+      const wasRunning = ACTIVE.includes(prev.state);
+      const errored = (ERROR_STATES.includes(now.state) && !ERROR_STATES.includes(prev.state)) || (now.errorCode && now.errorCode !== prev.errorCode) || newHms.length;
+      if (this.settings.notifyErrors && errored) {
+        const parts = [];
+        if (now.errorCode) parts.push(errorText(p.brand, now.errorCode));
+        for (const c of newHms) parts.push(`HMS ${c}`);
+        const what = paused ? 'paused with' : 'reported';
+        const url = newHms.length ? hmsLink(p.model || s.printer?.model, newHms[0]) : null;
+        this.raise(p, { kind: 'error', title: paused ? `${p.name} paused: needs you` : `${p.name} needs attention`, message: `The printer ${what} ${parts.join(', ') || 'an error'}${name}. Check it, fix the problem, then tap Resume in Spoolink.`, priority: 5, tags: 'warning', snapshot: true, url });
+      } else if (this.settings.notifyErrors && paused && wasRunning) {
+        // A pause nobody asked for from Spoolink: a filament runout or jam,
+        // a pause in the G-code, or someone at the printer.
+        const asked = Date.now() - (this.registry.driver(p.id)?.userPausedAt || 0) < 120_000;
+        if (!asked) this.raise(p, { kind: 'error', title: `${p.name} paused`, message: `The print paused by itself${name}. It may be out of filament or jammed. Check it, then tap Resume in Spoolink.`, priority: 5, tags: 'pause_button', snapshot: true });
       }
       if (this.settings.notifyDone && now.state === 'complete' && prev.state !== 'complete' && ACTIVE.concat('paused').includes(prev.state)) {
         this.raise(p, { kind: 'done', title: `${p.name} finished`, message: `Your print is done${name}. The bed is ready to clear.`, priority: 3, tags: 'white_check_mark', snapshot: true });
@@ -173,7 +196,7 @@ export class Watcher extends EventEmitter {
 
   // ---- raising alerts ----
 
-  async raise(printer, { kind, title, message, priority = 3, tags = '', snapshot = false, frame = null, detections = null, layer = null }) {
+  async raise(printer, { kind, title, message, priority = 3, tags = '', snapshot = false, frame = null, detections = null, layer = null, url = null }) {
     const id = crypto.randomBytes(6).toString('hex');
     if (!frame && snapshot) {
       try { frame = await this.registry.driver(printer.id)?.camera.snapshot(); } catch { /* no camera */ }
@@ -183,13 +206,14 @@ export class Watcher extends EventEmitter {
     const ev = {
       id, kind, title, message, printerId: printer.id, printerName: printer.name,
       at: new Date().toISOString(), hasSnapshot: !!frame, detections, layer,
-      sliceId: slice?.sliceId || null,
+      sliceId: slice?.sliceId || null, url,
     };
     this.events.unshift(ev);
     this.save();
     this.emit('event', ev);
     this.log.info?.(`[watch] ${title}: ${message}`);
     this.push({ title, message, priority, tags, frame }).catch((e) => this.log.warn?.(`[watch] ntfy: ${e.message}`));
+    this.phones.send({ title, body: message, tag: `${printer.id}-${kind}`, url: '/alerts', urgent: priority >= 5, event: id }).catch((e) => this.log.warn?.(`[watch] push: ${e.message}`));
     return ev;
   }
 
@@ -210,4 +234,67 @@ export class Watcher extends EventEmitter {
   snapshotPath(id) { return path.join(this.dir, `${id}.jpg`); }
 
   clear() { this.events = []; this.save(); }
+}
+
+// Web Push to the phones that turned on notifications in Spoolink. The keys
+// are made once on this computer; no account or outside service to set up.
+// Each phone's browser vendor (Apple, Google, Mozilla) delivers the message.
+export class PhonePush {
+  constructor({ dataDir, log = console, sender = webpush }) {
+    this.log = log;
+    this.sender = sender;
+    this.file = path.join(dataDir, 'push.json');
+    let saved = {};
+    try { saved = JSON.parse(fs.readFileSync(this.file, 'utf8')); } catch { /* first run */ }
+    if (!saved.publicKey || !saved.privateKey) Object.assign(saved, webpush.generateVAPIDKeys());
+    this.keys = { publicKey: saved.publicKey, privateKey: saved.privateKey };
+    this.subs = Array.isArray(saved.subs) ? saved.subs : [];
+    this.save();
+  }
+
+  save() { fs.writeFileSync(this.file, JSON.stringify({ ...this.keys, subs: this.subs }, null, 1)); }
+
+  get publicKey() { return this.keys.publicKey; }
+
+  add(sub, label = '') {
+    if (!sub || typeof sub.endpoint !== 'string' || !/^https:\/\//.test(sub.endpoint) || !sub.keys?.p256dh || !sub.keys?.auth) {
+      throw Object.assign(new Error('That is not a push subscription'), { status: 400 });
+    }
+    this.subs = this.subs.filter((s) => s.endpoint !== sub.endpoint);
+    this.subs.push({ endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) }, label: String(label).slice(0, 60), at: new Date().toISOString() });
+    this.subs = this.subs.slice(-20);
+    this.save();
+    return { ok: true, phones: this.subs.length };
+  }
+
+  remove(endpoint) {
+    this.subs = this.subs.filter((s) => s.endpoint !== endpoint);
+    this.save();
+    return { ok: true, phones: this.subs.length };
+  }
+
+  has(endpoint) { return this.subs.some((s) => s.endpoint === endpoint); }
+
+  async send(payload) {
+    if (!this.subs.length) return { sent: 0 };
+    const body = JSON.stringify(payload);
+    let sent = 0;
+    const gone = [];
+    await Promise.all(this.subs.map(async (s) => {
+      try {
+        await this.sender.sendNotification({ endpoint: s.endpoint, keys: s.keys }, body, {
+          vapidDetails: { subject: 'mailto:alerts@spoolink.invalid', ...this.keys },
+          TTL: 6 * 3600,
+          urgency: payload.urgent ? 'high' : 'normal',
+          topic: String(payload.tag || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 32) || undefined,
+        });
+        sent++;
+      } catch (e) {
+        if (e?.statusCode === 404 || e?.statusCode === 410) gone.push(s.endpoint);
+        else this.log.warn?.(`[push] ${e?.statusCode || ''} ${e?.message || e}`);
+      }
+    }));
+    if (gone.length) { this.subs = this.subs.filter((s) => !gone.includes(s.endpoint)); this.save(); }
+    return { sent };
+  }
 }

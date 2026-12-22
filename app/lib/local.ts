@@ -377,7 +377,7 @@ async function bambuClient(p: LocalPrinter): Promise<PrinterClient> {
     id: p.id,
     status: async () => b.status(),
     pause: () => hold(() => b.printCmd('pause')),
-    resume: () => hold(() => b.printCmd('resume')),
+    resume: () => hold(() => b.resume()),
     stop: () => hold(() => b.printCmd('stop')),
     setLight: (on) => hold(() => b.setLight(on)),
     files: async () => ({ files: [] }),

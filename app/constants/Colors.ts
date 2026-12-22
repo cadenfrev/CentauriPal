@@ -42,10 +42,12 @@ const palette = {
   },
 };
 
-// The hero card: carbon fading into filament teal.
+// The hero card: a fade into filament teal.
+// Light mode stays bright filament teal; dark mode starts at a soft slate
+// teal instead of near-black, so the fade reads as Spoolink in both.
 export const heroGradient = {
-  light: ['#111820', '#0f4f4d', '#0f9f90'] as const,
-  dark: ['#0d141b', '#0d3d3d', '#0f7f75'] as const,
+  light: ['#0f8a80', '#14a597', '#27c2b0'] as const,
+  dark: ['#1c3d45', '#13605c', '#108a80'] as const,
 };
 export const hero = {
   colors: heroGradient.light,

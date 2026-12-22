@@ -37,6 +37,16 @@ function merge(into, from) {
   return into;
 }
 
+// HMS alerts arrive as { attr, code } pairs; Bambu's wiki names them
+// AAAA_AAAA_CCCC_CCCC.
+export function hmsCodes(list) {
+  if (!Array.isArray(list)) return [];
+  const h = (n) => (Number(n) >>> 0).toString(16).toUpperCase().padStart(8, '0');
+  return list
+    .filter((x) => x && x.attr != null && x.code != null)
+    .map((x) => { const a = h(x.attr); const c = h(x.code); return `${a.slice(0, 4)}_${a.slice(4)}_${c.slice(0, 4)}_${c.slice(4)}`; });
+}
+
 // Fan speed on Bambu is reported as 0-15; turn it into a percentage.
 const fanPct = (v) => { const n = num(v); return n == null ? null : Math.round((n / 15) * 100); };
 const SPEED = { 1: 50, 2: 100, 3: 124, 4: 166 };
@@ -71,6 +81,7 @@ export function normalizeBambu({ report, connected, ip, name, model, lastSeen, s
       totalSec: elapsedSec != null && remainingSec != null ? elapsedSec + remainingSec : null,
       remainingSec,
       errorCode: num(p.print_error) || 0,
+      hms: hmsCodes(p.hms),
     },
     temps: {
       nozzle: num(p.nozzle_temper),
@@ -126,6 +137,9 @@ export class BambuDriver extends EventEmitter {
     this.log = log;
     this.brand = 'bambu';
     this.report = {};
+    this.seq = 1000 + Math.floor(Math.random() * 1000);
+    this.waiting = new Map(); // sequence_id -> answer callback
+    this.userPausedAt = 0;
     this.connected = false;
     this.lastSeen = null;
     this.client = null;
@@ -164,6 +178,10 @@ export class BambuDriver extends EventEmitter {
       let msg;
       try { msg = JSON.parse(payload.toString()); } catch { return; }
       this.lastSeen = Date.now();
+      for (const part of [msg.print, msg.system]) {
+        const seq = part?.sequence_id != null ? String(part.sequence_id) : null;
+        if (seq && part.result != null && this.waiting.has(seq)) { const f = this.waiting.get(seq); this.waiting.delete(seq); f(part); }
+      }
       if (msg.print) {
         merge(this.report, msg.print);
         this.trackJob();
@@ -199,9 +217,48 @@ export class BambuDriver extends EventEmitter {
     return normalizeBambu({ report: this.report, connected: this.connected, ip: this.cfg.ip, name: this.cfg.name, model: this.cfg.model || 'Bambu Lab A1', lastSeen: this.lastSeen, serial: this.cfg.serial });
   }
 
-  printCmd(command) { return this.publish({ print: { sequence_id: '0', command, param: '' } }); }
-  pause() { return this.printCmd('pause'); }
-  resume() { return this.printCmd('resume'); }
+  // Sends a command and waits briefly for the printer's answer. The printer
+  // answers { command, sequence_id, result: 'success' | 'fail', reason }.
+  // No answer usually means LAN-only/Developer Mode is off and it was ignored.
+  async send(section, body, { wait = 4000 } = {}) {
+    const seq = String(++this.seq);
+    const answer = new Promise((resolve) => {
+      const timer = setTimeout(() => { this.waiting.delete(seq); resolve(null); }, wait);
+      this.waiting.set(seq, (m) => { clearTimeout(timer); resolve(m); });
+    });
+    await this.publish({ [section]: { sequence_id: seq, ...body } });
+    const m = await answer;
+    if (m && String(m.result || '').toLowerCase() === 'fail') {
+      throw Object.assign(new Error(`The printer refused "${body.command}"${m.reason ? `: ${m.reason}` : ''}${m.err_code ? ` (code ${m.err_code})` : ''}`), { status: 409 });
+    }
+    return { ok: true, answered: !!m };
+  }
+
+  printCmd(command) { return this.send('print', { command, param: '' }); }
+  async pause() { this.userPausedAt = Date.now(); return this.printCmd('pause'); }
+  // After a jam, runout or other error the printer only resumes once the
+  // error is cleared, the same way Bambu Studio does it: clear the error,
+  // close its dialog on the screen, tell the filament system to carry on,
+  // then resume.
+  async resume() {
+    const err = num(this.report.print_error) || 0;
+    const hms = hmsCodes(this.report.hms);
+    if (err) {
+      await this.send('print', { command: 'clean_print_error', subtask_id: String(this.report.subtask_id || ''), print_error: err }, { wait: 2500 }).catch(() => {});
+      const hex = (err >>> 0).toString(16).toUpperCase().padStart(8, '0');
+      await this.send('system', { command: 'uiop', name: 'print_error', action: 'close', source: 1, type: 'dialog', err: hex }, { wait: 1500 }).catch(() => {});
+    }
+    if (err || hms.length) {
+      await this.send('print', { command: 'ams_control', param: 'resume' }, { wait: 2500 }).catch(() => {});
+    }
+    const r = await this.printCmd('resume');
+    setTimeout(() => this.pushAll(), 1500);
+    setTimeout(() => this.pushAll(), 6000);
+    if (!r.answered) {
+      return { ok: true, note: 'Sent. If nothing happens, check the printer screen: some problems must be confirmed there first, and remote control needs LAN Only mode with Developer Mode on.' };
+    }
+    return r;
+  }
   stopPrint() { return this.printCmd('stop'); }
   async setLight(on) {
     await this.publish({ system: { sequence_id: '0', command: 'ledctrl', led_node: 'chamber_light', led_mode: on ? 'on' : 'off', led_on_time: 500, led_off_time: 500, loop_times: 0, interval_time: 0 } });
