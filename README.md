@@ -26,13 +26,16 @@ You can switch between them in Settings at any time.
 
 ## 1. Set up your home computer
 
-### Windows (one double-click)
+### Windows (one installer)
 
-1. Download `CentauriAnywhere-Windows.zip` and unzip it.
-2. Double-click **Install Spoolink.cmd**. No admin rights and no PowerShell needed. It brings its own copy of Node.js, offers to download OrcaSlicer for slicing, and makes the bridge start by itself when you sign in.
-3. A setup page opens in your browser (`http://localhost:8787/setup`, also on the desktop shortcut **Spoolink setup**). It shows a QR code, a 6-digit code, and whether your printers, slicer and away-from-home access are working.
+1. Download `Spoolink-Setup-<version>.exe` and open it. No admin rights needed. If Windows shows "Windows protected your PC", click **More info** then **Run anyway** (the installer isn't code-signed yet).
+2. Click **Install**. It brings its own copy of Node.js, starts Spoolink, makes it start by itself when you sign in, and downloads OrcaSlicer in the background.
+3. The **Use Spoolink away from home** page walks through Tailscale and checks each step for you: install Tailscale, sign in, and turn on the away-from-home link (Funnel). You can skip it and finish later from the Spoolink page.
+4. Leave **Open Spoolink** ticked and click **Finish**. The Spoolink page (`http://localhost:8787/setup`, also the **Spoolink** shortcut in the Start menu and on the desktop) shows a QR code, a 6-digit code, and whether your printers, slicer and away-from-home access are working.
 
-Everything goes in `%LOCALAPPDATA%\CentauriAnywhere`. The log is `bridge.log` there. To remove it, run `Uninstall.cmd` in that folder.
+Everything goes in `%LOCALAPPDATA%\CentauriAnywhere`, so updating keeps your printers and projects. The log is `bridge.log` there. To remove Spoolink, use **Settings > Apps**.
+
+Build the installer on Linux with `bridge/windows/installer/build.sh` (needs `nsis`). The older zip with `Install Spoolink.cmd` still works.
 
 ### Connect your phone
 
