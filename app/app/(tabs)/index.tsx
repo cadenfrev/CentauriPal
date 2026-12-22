@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Platform, Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { AwayLink } from '@/components/AwayLink';
-import { dash } from '@/components/dashboard';
+import { dash, ProblemNote } from '@/components/dashboard';
 import { FadeIn, Pill, PillTabs, PressScale, Skeleton } from '@/components/motion';
 import { BigNumber, Card, Empty, Icon, ScreenHeader } from '@/components/ui';
 import { ThemeToggle } from '@/components/ThemeToggle';
@@ -179,6 +179,7 @@ function PrinterSummary({ p, s, cameraKey }: { p: PrinterEntry; s: PrinterStatus
           {working && job ? (
             <View style={styles.track}><View style={[styles.fill, { width: `${Math.max(2, Math.min(100, job.progress ?? 0))}%` }]} /></View>
           ) : null}
+          <ProblemNote s={s} />
         </LinearGradient>
       </Pressable>
 

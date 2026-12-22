@@ -15,6 +15,7 @@ import path from 'node:path';
 import mqtt from 'mqtt';
 import { CameraRelay } from '../camera.js';
 import { uploadBambu } from '../upload.js';
+import { printErrorInfo, hmsInfo, stageText } from '../bambuErrors.js';
 
 const STATES = {
   IDLE: { key: 'idle', label: 'Idle' },
@@ -45,6 +46,22 @@ export function hmsCodes(list) {
   return list
     .filter((x) => x && x.attr != null && x.code != null)
     .map((x) => { const a = h(x.attr); const c = h(x.code); return `${a.slice(0, 4)}_${a.slice(4)}_${c.slice(0, 4)}_${c.slice(4)}`; });
+}
+
+function problems(p, model) {
+  const out = [];
+  const err = printErrorInfo(num(p.print_error) || 0, model);
+  if (err) out.push({ code: err.code, text: err.text || `Error ${err.code}`, url: null });
+  for (const c of hmsCodes(p.hms)) {
+    const h = hmsInfo(c, model);
+    if (h.text && out.some((o) => o.text === h.text)) continue;
+    out.push({ code: c, text: h.text || `HMS ${c}`, url: h.url });
+  }
+  if (!out.length && p.gcode_state === 'PAUSE') {
+    const t = stageText(p.stg_cur);
+    if (t && Number(p.stg_cur) !== 16) out.push({ code: null, text: t, url: null });
+  }
+  return out;
 }
 
 // Fan speed on Bambu is reported as 0-15; turn it into a percentage.
@@ -82,6 +99,8 @@ export function normalizeBambu({ report, connected, ip, name, model, lastSeen, s
       remainingSec,
       errorCode: num(p.print_error) || 0,
       hms: hmsCodes(p.hms),
+      // What went wrong, in the printer's own words.
+      problems: problems(p, model),
     },
     temps: {
       nozzle: num(p.nozzle_temper),

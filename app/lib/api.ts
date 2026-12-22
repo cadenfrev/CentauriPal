@@ -23,6 +23,8 @@ export type PrinterStatus = {
     totalSec: number | null;
     remainingSec: number | null;
     errorCode: number;
+    // What went wrong, in the printer's own words (newer computers only).
+    problems?: { code: string | null; text: string; url: string | null }[];
   };
   temps: {
     nozzle: number | null; nozzleTarget: number | null;

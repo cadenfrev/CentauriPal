@@ -96,6 +96,7 @@ export function normalize({ status, attributes, connected, printerIp, lastSeen, 
       totalSec,
       remainingSec,
       errorCode: num(p.ErrorNumber) || 0,
+      problems: num(p.ErrorNumber) ? [{ code: String(num(p.ErrorNumber)), text: `The printer reported error ${num(p.ErrorNumber)}. Check its screen.`, url: null }] : [],
     },
     temps: {
       nozzle: num(s.TempOfNozzle),

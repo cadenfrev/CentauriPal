@@ -131,18 +131,23 @@ export class Watcher extends EventEmitter {
       const paused = ['paused', 'pausing'].includes(now.state);
       const wasRunning = ACTIVE.includes(prev.state);
       const errored = (ERROR_STATES.includes(now.state) && !ERROR_STATES.includes(prev.state)) || (now.errorCode && now.errorCode !== prev.errorCode) || newHms.length;
+      const said = (s.job?.problems || []).map((x) => x.text).filter(Boolean);
+      const next = paused ? ' Fix it, then tap Resume in Spoolink.' : '';
       if (this.settings.notifyErrors && errored) {
-        const parts = [];
-        if (now.errorCode) parts.push(errorText(p.brand, now.errorCode));
-        for (const c of newHms) parts.push(`HMS ${c}`);
-        const what = paused ? 'paused with' : 'reported';
-        const url = newHms.length ? hmsLink(p.model || s.printer?.model, newHms[0]) : null;
-        this.raise(p, { kind: 'error', title: paused ? `${p.name} paused: needs you` : `${p.name} needs attention`, message: `The printer ${what} ${parts.join(', ') || 'an error'}${name}. Check it, fix the problem, then tap Resume in Spoolink.`, priority: 5, tags: 'warning', snapshot: true, url });
+        let text = said.join(' ');
+        if (!text) {
+          const parts = [];
+          if (now.errorCode) parts.push(errorText(p.brand, now.errorCode));
+          for (const c of newHms) parts.push(`HMS ${c}`);
+          text = `The printer ${paused ? 'paused with' : 'reported'} ${parts.join(', ') || 'an error'}.`;
+        }
+        const url = (s.job?.problems || []).find((x) => x.url)?.url || (newHms.length ? hmsLink(p.model || s.printer?.model, newHms[0]) : null);
+        this.raise(p, { kind: 'error', title: paused ? `${p.name} paused${now.filename ? `: ${now.filename}` : ''}` : `${p.name} needs attention`, message: `${text}${next}`, priority: 5, tags: 'warning', snapshot: true, url });
       } else if (this.settings.notifyErrors && paused && wasRunning) {
         // A pause nobody asked for from Spoolink: a filament runout or jam,
         // a pause in the G-code, or someone at the printer.
         const asked = Date.now() - (this.registry.driver(p.id)?.userPausedAt || 0) < 120_000;
-        if (!asked) this.raise(p, { kind: 'error', title: `${p.name} paused`, message: `The print paused by itself${name}. It may be out of filament or jammed. Check it, then tap Resume in Spoolink.`, priority: 5, tags: 'pause_button', snapshot: true });
+        if (!asked) this.raise(p, { kind: 'error', title: `${p.name} paused${now.filename ? `: ${now.filename}` : ''}`, message: `${said.join(' ') || 'The print paused by itself. It may be out of filament or jammed.'} Check it, then tap Resume in Spoolink.`, priority: 5, tags: 'pause_button', snapshot: true });
       }
       if (this.settings.notifyDone && now.state === 'complete' && prev.state !== 'complete' && ACTIVE.concat('paused').includes(prev.state)) {
         this.raise(p, { kind: 'done', title: `${p.name} finished`, message: `Your print is done${name}. The bed is ready to clear.`, priority: 3, tags: 'white_check_mark', snapshot: true });

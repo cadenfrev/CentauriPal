@@ -84,3 +84,21 @@ test('a refused command is reported', async () => {
   d.pushAll = () => {};
   await assert.rejects(d.resume(), /refused "resume": busy/);
 });
+
+test('Bambu problems come out in plain words', async () => {
+  const { normalizeBambu } = await import('../src/drivers/bambu.js');
+  const s = normalizeBambu({ report: { gcode_state: 'PAUSE', print_error: 0x12008006, hms: [] }, connected: true, model: 'Bambu Lab A1' });
+  assert.equal(s.job.problems.length, 1);
+  assert.equal(s.job.problems[0].code, '1200_8006');
+  assert.match(s.job.problems[0].text, /^Unable to feed filament into the extruder/);
+  const r = normalizeBambu({ report: { gcode_state: 'PAUSE', stg_cur: 6 }, connected: true, model: 'Bambu Lab A1' });
+  assert.equal(r.job.problems[0].text, 'Paused: the filament ran out.');
+});
+
+test('the alert carries the printer\'s own message', () => {
+  const { raised, set } = setup();
+  set({ state: 'paused', job: { errorCode: 0x12008006, problems: [{ code: '1200_8006', text: 'Unable to feed filament into the extruder.', url: null }] } });
+  assert.equal(raised.length, 1);
+  assert.equal(raised[0].message, 'Unable to feed filament into the extruder. Fix it, then tap Resume in Spoolink.');
+  assert.equal(raised[0].title, 'A1 paused: cube.gcode');
+});

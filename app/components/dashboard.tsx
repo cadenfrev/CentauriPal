@@ -1,9 +1,9 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { useMemo } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, StyleSheet, Text, View } from 'react-native';
 
 import { Skeleton } from '@/components/motion';
-import { BigNumber, Card, Label } from '@/components/ui';
+import { BigNumber, Card, Icon, Label } from '@/components/ui';
 import { hero, heroGradient, useTheme } from '@/constants/Colors';
 import type { PrinterStatus } from '@/lib/api';
 import { cleanFilename, duration, finishTime } from '@/lib/format';
@@ -63,12 +63,29 @@ export function HeroCard({ s, live, local, offlineHint }: { s: PrinterStatus; li
           </Text>
         </View>
       )}
+      <ProblemNote s={s} />
     </LinearGradient>
   );
 }
 
 // A row of bars like the reference chart: printed layers glow white and the
 // rest stay faint. Heights come from the file name so they don't jump around.
+// What the printer says went wrong (a jam, a runout...), in its own words.
+export function ProblemNote({ s }: { s: PrinterStatus | null | undefined }) {
+  const list = s?.connected ? s.job?.problems : null;
+  if (!list?.length) return null;
+  const url = list.find((p) => p.url)?.url;
+  return (
+    <View style={dash.problem} accessibilityRole="alert">
+      <Icon name="warning" size={18} color="#b45309" />
+      <View style={{ flex: 1, gap: 4 }}>
+        {list.slice(0, 2).map((p, i) => <Text key={i} style={dash.problemText}>{p.text}</Text>)}
+        {url ? <Text style={dash.problemLink} onPress={() => Linking.openURL(url)} suppressHighlighting>How to fix it</Text> : null}
+      </View>
+    </View>
+  );
+}
+
 export function LayerBars({ progress, seed }: { progress: number; seed: string }) {
   const N = 44;
   const heights = useMemo(() => {
@@ -129,6 +146,9 @@ export function Tile({ label, value, suffix, text, sub, loading }: {
 }
 
 export const dash = StyleSheet.create({
+  problem: { flexDirection: 'row', gap: 10, alignItems: 'flex-start', backgroundColor: '#fffbeb', borderRadius: 14, padding: 12, marginTop: 14 },
+  problemText: { color: '#451a03', fontSize: 14, lineHeight: 20, fontWeight: '500' },
+  problemLink: { color: '#b45309', fontSize: 14, fontWeight: '600' },
   fill: { flex: 1 },
   content: { paddingHorizontal: 16, gap: 12, paddingBottom: 32, maxWidth: 720, width: '100%', alignSelf: 'center' },
   hero: { borderRadius: 26, padding: 20, minHeight: 240, overflow: 'hidden' },

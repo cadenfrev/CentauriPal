@@ -61,6 +61,13 @@ export function normalizeBambu({ report, connected, ip, name, model, lastSeen, s
       totalSec: elapsedSec != null && remainingSec != null ? elapsedSec + remainingSec : null,
       remainingSec,
       errorCode: num(p.print_error) || 0,
+      problems: (() => {
+        const out: { code: string | null; text: string; url: string | null }[] = [];
+        const e = Number(p.print_error) || 0;
+        if (e) { const h = (e >>> 0).toString(16).toUpperCase().padStart(8, '0'); out.push({ code: `${h.slice(0, 4)}_${h.slice(4)}`, text: `The printer reported error ${h.slice(0, 4)}_${h.slice(4)}. Check its screen.`, url: null }); }
+        else if (p.gcode_state === 'PAUSE' && Number(p.stg_cur) === 6) out.push({ code: null, text: 'Paused: the filament ran out.', url: null });
+        return out;
+      })(),
     },
     temps: {
       nozzle: num(p.nozzle_temper),

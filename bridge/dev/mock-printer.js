@@ -84,7 +84,7 @@ function statusMsg() {
         Filename: job.filename || 'benchy_PLA_0.2mm.gcode',
         TaskId: 'mock-task-1',
         Progress: Math.round((job.elapsed / TOTAL_SEC) * 100),
-        ErrorNumber: 0,
+        ErrorNumber: Number(process.env.MOCK_ERROR || 0),
       },
     },
     MainboardID: ID,
