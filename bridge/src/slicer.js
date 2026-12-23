@@ -216,6 +216,8 @@ export function summarizeGcode(text) {
     layers: Number(get(/total layer number:\s*(\d+)/) || 0) || null,
     heightMm: parseFloat(get(/max_z_height:\s*([\d.]+)/) || '0') || null,
     grams: Math.round(grams * 10) / 10,
+    // Per filament (AMS), in the project's filament order.
+    gramsPer: (get(/;\s*filament used \[g\]\s*=\s*([\d., ]+)/) || '').split(',').map((v) => Math.round(parseFloat(v) * 10) / 10).filter((v) => Number.isFinite(v)),
     filamentMm: Math.round(mm),
     seconds: time ? parseDuration(time) : null,
   };

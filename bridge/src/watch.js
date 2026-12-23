@@ -150,7 +150,8 @@ export class Watcher extends EventEmitter {
         if (!asked) this.raise(p, { kind: 'error', title: `${p.name} paused${now.filename ? `: ${now.filename}` : ''}`, message: `${said.join(' ') || 'The print paused by itself. It may be out of filament or jammed.'} Check it, then tap Resume in Spoolink.`, priority: 5, tags: 'pause_button', snapshot: true });
       }
       if (this.settings.notifyDone && now.state === 'complete' && prev.state !== 'complete' && ACTIVE.concat('paused').includes(prev.state)) {
-        this.raise(p, { kind: 'done', title: `${p.name} finished`, message: `Your print is done${name}. The bed is ready to clear.`, priority: 3, tags: 'white_check_mark', snapshot: true });
+        const up = this.queueNext?.(p.id);
+        this.raise(p, { kind: 'done', title: `${p.name} finished`, message: `Your print is done${name}. ${up ? `Next in the queue: ${up.name}. Clear the plate, then tap Start next in Spoolink.` : 'The bed is ready to clear.'}`, priority: 3, tags: 'white_check_mark', snapshot: true });
       }
       // A new print resets the camera check.
       if (ACTIVE.includes(now.state) && !ACTIVE.includes(prev.state) && prev.state !== 'paused') this.watch.delete(p.id);

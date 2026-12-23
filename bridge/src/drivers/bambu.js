@@ -284,6 +284,28 @@ export class BambuDriver extends EventEmitter {
     setTimeout(() => this.pushAll(), 800);
   }
 
+  // What's left in the AMS slots (and the external spool), as far as the
+  // printer knows: Bambu spools with RFID report a percentage; others -1.
+  trays() {
+    const out = [];
+    const ams = this.report?.ams;
+    for (const unit of ams?.ams || []) {
+      for (const t of unit.tray || []) {
+        if (!t || t.tray_type == null || t.tray_type === '') continue;
+        const slot = Number(unit.id) * 4 + Number(t.id);
+        const pct = Number(t.remain);
+        const weight = Number(t.tray_weight) || 1000;
+        out.push({ slot, type: t.tray_type, color: t.tray_color ? `#${String(t.tray_color).slice(0, 6).toLowerCase()}` : null, remainPct: pct >= 0 ? pct : null, grams: pct >= 0 ? Math.round(weight * pct / 100) : null, active: String(ams.tray_now) === String(slot) });
+      }
+    }
+    const vt = this.report?.vt_tray;
+    if (vt && vt.tray_type) {
+      const pct = Number(vt.remain);
+      out.push({ slot: 254, external: true, type: vt.tray_type, color: vt.tray_color ? `#${String(vt.tray_color).slice(0, 6).toLowerCase()}` : null, remainPct: pct >= 0 ? pct : null, grams: pct >= 0 ? Math.round((Number(vt.tray_weight) || 1000) * pct / 100) : null, active: String(ams?.tray_now) === '254' });
+    }
+    return out;
+  }
+
   // Bambu printers keep files on their SD card behind FTPS; not exposed here.
   async files() { return []; }
   async startPrint() {

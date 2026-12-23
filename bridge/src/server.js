@@ -15,6 +15,8 @@ import { License } from './license.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
+import { checkFilament } from './filamentCheck.js';
+import { PrintQueue } from './queue.js';
 import { orcaHome, Slicer, thinPreview } from './slicer.js';
 import { ADVANCED } from './advanced.js';
 import { Watcher } from './watch.js';
@@ -34,12 +36,14 @@ const log = {
 const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
+const queue = new PrintQueue(config.dataDir);
 const slicer = new Slicer({ dataDir: config.dataDir });
 const license = new License({ dataDir: config.dataDir, store, stlBounds });
 const orcaInstaller = new OrcaInstaller({ home: orcaHome(config.dataDir), log, onDone: () => slicer.refresh() });
 const pairing = new Pairing({ token: config.token, port: config.port, log });
 const watcher = new Watcher({ dataDir: config.dataDir, registry, log });
 watcher.sliceFor = (printerId) => sliceFor(printerId);
+watcher.queueNext = (printerId) => queue.next(printerId);
 if (slicer.orca) log.info?.(`[slicer] using OrcaSlicer at ${slicer.orca.bin}`); else log.info?.('[slicer] OrcaSlicer not found; slicing is off');
 
 // First start: use PRINTER_IP, or look for an Elegoo printer on the network.
@@ -356,12 +360,53 @@ async function handleApi(req, res, url) {
     return send(res, 202, job);
   }
 
+  // Print queue. A job starts only with plateClear: true, which the app
+  // sends after asking "Is the plate clear?".
+  if (a === 'queue') {
+    const view = () => ({
+      items: queue.list().map((it) => {
+        const job = slicer.get(it.sliceId);
+        return { ...it, slice: job ? { state: job.state, summary: job.summary, modelId: job.modelId, modelName: job.modelName, brand: job.brand, presliced: !!job.presliced, print: job.print || null } : null };
+      }),
+    });
+    if (!b && m === 'GET') return send(res, 200, view());
+    if (!b && m === 'POST') {
+      const body = await readJson(req);
+      const job = slicer.get(String(body.sliceId || ''));
+      if (!job || job.state !== 'done') return send(res, 400, { error: 'Slice the model first' });
+      const printer = registry.get(String(body.printerId || job.printerId || ''));
+      if (!printer) return send(res, 400, { error: 'Pick a printer' });
+      if (printer.brand !== job.brand) return send(res, 400, { error: `This file was sliced for a ${job.brand === 'bambu' ? 'Bambu Lab' : 'Elegoo'} printer. Slice it again for ${printer.name}.` });
+      if (job.presliced && !sameMachine(publicPrinter(printer), job.printerModel)) return send(res, 400, { error: `This file was sliced for a ${job.printerModel}. Slice it again in Spoolink for ${printer.name}.` });
+      if (!job.presliced && job.printerId !== printer.id) return send(res, 400, { error: `This slice is for ${job.printerName}. Slice it again for ${printer.name}.` });
+      queue.add({ sliceId: job.id, printerId: printer.id, name: String(job.modelName || '').replace(/(\.gcode)?\.(stl|3mf)$/i, '') });
+      return send(res, 201, view());
+    }
+    if (b && !c && m === 'DELETE') { queue.remove(b); return send(res, 200, view()); }
+    if (b && c === 'move' && m === 'POST') { const body = await readJson(req); queue.move(b, body.dir === 'up' ? 'up' : 'down'); return send(res, 200, view()); }
+    if (b && c === 'start' && m === 'POST') {
+      const body = await readJson(req);
+      if (body.plateClear !== true) return send(res, 400, { error: 'Confirm the plate is clear first' });
+      const it = queue.get(b);
+      if (it.state !== 'waiting') return send(res, 409, { error: 'That job was already sent' });
+      const job = slicer.get(it.sliceId);
+      if (!job) { queue.mark(it.id, 'failed', 'The slice was deleted'); return send(res, 410, { error: 'The slice for this job was deleted. Slice it again.' }); }
+      await printSlice(job, { printerId: it.printerId });
+      queue.mark(it.id, 'started');
+      return send(res, 202, view());
+    }
+  }
+
   if (a === 'slices') {
     if (!b && m === 'GET') return send(res, 200, { slicer: slicer.available(), slices: slicer.list({ modelId: url.searchParams.get('modelId') }) });
     const job = b && slicer.get(b);
     if (!job) return send(res, 404, { error: 'slice not found' });
     if (!c && m === 'GET') return send(res, 200, job);
     if (!c && m === 'DELETE') { slicer.remove(b); return send(res, 200, { ok: true }); }
+    if (c === 'filament' && m === 'GET') {
+      if (job.state !== 'done') return send(res, 409, { error: 'Not sliced yet' });
+      return send(res, 200, filamentFor(job, url.searchParams.get('printerId') || job.printerId, url.searchParams.get('useAms') === '1'));
+    }
     if (c === 'preview' && m === 'GET') {
       if (job.state !== 'done') return send(res, 409, { error: 'Not sliced yet' });
       const want = Math.min(200000, Math.max(2000, Number(url.searchParams.get('points')) || 40000));
@@ -389,6 +434,12 @@ async function handleApi(req, res, url) {
 
 // Send a finished slice to its printer and start it. Answers once the
 // checks pass; upload progress shows on the job as it goes.
+function filamentFor(job, printerId, useAms = false) {
+  const printer = registry.get(printerId);
+  const driver = printer && registry.driver(printer.id);
+  return checkFilament({ job, printer, spools: filament.book.spools, trays: driver?.trays?.() || [], useAms });
+}
+
 async function printSlice(job, { printerId, useAms } = {}) {
   if (job.state !== 'done') throw Object.assign(new Error('Slice the model first'), { status: 409 });
   if (job.print && ['uploading', 'starting'].includes(job.print.state)) throw Object.assign(new Error('Already sending this file'), { status: 409 });
@@ -440,7 +491,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '2.4.0',
+    version: '2.5.0',
   };
 }
 
@@ -607,7 +658,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.4.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.5.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.

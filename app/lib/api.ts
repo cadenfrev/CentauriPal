@@ -65,6 +65,25 @@ export type Model = {
     ready: { printerModel: string | null; brand: Brand | null; plates: number; filaments: SliceFilament[]; sliceId?: string } | null;
   };
 };
+// "Enough filament?" before a print.
+export type FilamentCheck = {
+  status: 'ok' | 'tight' | 'short' | 'unknown';
+  needG: number;
+  message: string;
+  source?: 'spool' | 'ams';
+  rows?: { filament: number; needG: number; haveG: number | null; slot?: number | null; name?: string; type?: string | null; color?: string | null }[];
+};
+export type QueueItem = {
+  id: string;
+  sliceId: string;
+  printerId: string;
+  name: string;
+  state: 'waiting' | 'started' | 'failed';
+  addedAt: string;
+  startedAt: string | null;
+  error: string | null;
+  slice: { state: SliceJob['state']; summary: SliceSummary | null; modelId: string; modelName: string; brand: Brand; presliced: boolean; print: SliceJob['print'] | null } | null;
+};
 export type SliceFilament = { id: number; type: string; color: string };
 export type PrintLog = { filename: string; state: string; progress: number | null; at: string; printerName?: string | null };
 export type ProjectLink = {
@@ -233,6 +252,12 @@ export type BridgeExtras = {
   slice: (id: string) => Promise<SliceJob>;
   slicePreview: (id: string) => Promise<SlicePreview>;
   printSlice: (id: string, opts?: { printerId?: string; useAms?: boolean }) => Promise<SliceJob>;
+  sliceFilament: (id: string, printerId: string) => Promise<FilamentCheck>;
+  queue: () => Promise<{ items: QueueItem[] }>;
+  queueAdd: (sliceId: string, printerId: string) => Promise<{ items: QueueItem[] }>;
+  queueRemove: (id: string) => Promise<{ items: QueueItem[] }>;
+  queueMove: (id: string, dir: 'up' | 'down') => Promise<{ items: QueueItem[] }>;
+  queueStart: (id: string) => Promise<{ items: QueueItem[] }>;
   deleteSlice: (id: string) => Promise<unknown>;
   alerts: () => Promise<AlertsSnapshot>;
   updateAlerts: (patch: Partial<AlertSettings>) => Promise<AlertsSnapshot>;
@@ -467,6 +492,13 @@ export function client(conn: Connection): Client {
     slice: (id) => call<SliceJob>(`/api/slices/${id}`),
     slicePreview: (id) => call<SlicePreview>(`/api/slices/${id}/preview`, undefined, 60_000),
     printSlice: (id, opts = {}) => call<SliceJob>(`/api/slices/${id}/print`, json('POST', opts)),
+    queue: () => call(`/api/queue`),
+    queueAdd: (sliceId, printerId) => call(`/api/queue`, json('POST', { sliceId, printerId })),
+    queueRemove: (id) => call(`/api/queue/${id}`, { method: 'DELETE' }),
+    queueMove: (id, dir) => call(`/api/queue/${id}/move`, json('POST', { dir })),
+    // Only after the person confirmed the plate is clear.
+    queueStart: (id) => call(`/api/queue/${id}/start`, json('POST', { plateClear: true })),
+    sliceFilament: (id, printerId) => call<FilamentCheck>(`/api/slices/${id}/filament?printerId=${encodeURIComponent(printerId)}`),
     deleteSlice: (id) => call(`/api/slices/${id}`, json('DELETE')),
     alerts: () => call<AlertsSnapshot>('/api/alerts'),
     updateAlerts: (patch) => call<AlertsSnapshot>('/api/alerts/settings', json('PATCH', patch)),

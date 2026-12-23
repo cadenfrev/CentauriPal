@@ -8,7 +8,7 @@ import { Viewer3D } from '@/components/Viewer3D';
 import { useWebSource } from '@/lib/useWebSource';
 import { Card, Icon, Label, ProgressBar } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
-import { BRAND_LABEL, SliceJob, SlicerInfo } from '@/lib/api';
+import { BRAND_LABEL, FilamentCheck, SliceJob, SlicerInfo } from '@/lib/api';
 import { confirm, notify } from '@/lib/confirm';
 import { duration, sameMachine } from '@/lib/format';
 import { usePrinters } from '@/lib/printers';
@@ -67,6 +67,15 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
   }, [job?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doneId = job?.state === 'done' ? job.id : null;
+  // Enough filament for this slice on the chosen printer?
+  const [fil, setFil] = useState<FilamentCheck | null>(null);
+  useEffect(() => {
+    setFil(null);
+    if (!extras || !doneId || !printerId) return;
+    let live = true;
+    extras.sliceFilament(doneId, printerId).then((r) => { if (live) setFil(r); }).catch(() => {});
+    return () => { live = false; };
+  }, [extras, doneId, printerId]);
   const printerName = printers?.find((p) => p.id === job?.printerId)?.name;
   const view = useWebSource(api && doneId ? () => api.viewerSource(modelId, t.scheme, { slice: doneId, color, plateName: printerName }) : null, [api, doneId, t.scheme, printerName]);
 
@@ -105,7 +114,11 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
 
   const print = async () => {
     if (!job || !printer) return;
-    const ok = await confirm(`Print on ${printer.name}?`, 'Make sure the bed is clear and the right filament is loaded.', 'Start print');
+    let check = fil;
+    try { check = await extras.sliceFilament(job.id, printer.id); setFil(check); } catch { /* older bridge */ }
+    const ok = check?.status === 'short'
+      ? await confirm('Not enough filament', `${check.message} The print would likely run out. Print on ${printer.name} anyway?`, 'Print anyway', true)
+      : await confirm(`Print on ${printer.name}?`, 'Make sure the bed is clear and the right filament is loaded.', 'Start print');
     if (!ok) return;
     setBusy(true);
     try {
@@ -114,6 +127,18 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
       follow(j.id);
     } catch (e: any) {
       notify('Could not start the print', e.message);
+    } finally { setBusy(false); }
+  };
+
+  const addToQueue = async () => {
+    if (!job || !printer) return;
+    setBusy(true);
+    try {
+      await extras.queueAdd(job.id, printer.id);
+      tick('success');
+      if (await confirm('Added to the queue', `${job.modelName} is lined up for ${printer.name}. It starts when you confirm the plate is clear.`, 'Open queue')) router.push('/queue');
+    } catch (e: any) {
+      notify('Could not add it', e.message);
     } finally { setBusy(false); }
   };
 
@@ -190,6 +215,13 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
                   {job.profiles.filament}{job.profiles.exactFilament ? '' : ' (closest match)'} · {job.settings.layerHeight} mm layers · {job.settings.infillPct}% infill{job.settings.scalePct !== 100 ? ` · ${job.settings.scalePct}%` : ''}{job.settings.copies > 1 ? ` · ${job.settings.copies} copies` : ''}
                 </Text>
               ) : null}
+              {fil && !stale ? (
+                <View style={[styles.note, { backgroundColor: t.track }]}>
+                  <Icon name={fil.status === 'short' ? 'warning' : fil.status === 'ok' ? 'check' : 'spool'} size={16} color={fil.status === 'short' ? t.bad : fil.status === 'tight' ? t.warn : fil.status === 'ok' ? t.good : t.muted} />
+                  <Text style={{ color: t.text, fontSize: 13, flex: 1, lineHeight: 18 }}>{fil.message}</Text>
+                  {fil.status === 'unknown' && fil.source == null ? <Pill small title="Filament" kind="soft" onPress={() => router.push('/(tabs)/filament' as any)} /> : null}
+                </View>
+              ) : null}
               {job.warning ? <Text style={{ color: t.warn, fontSize: 12 }}>{job.warning}</Text> : null}
 
               {sending ? (
@@ -223,6 +255,9 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
               />
               {job?.state === 'done' && !stale ? (
                 <Pill title={ready ? 'Print now' : pState === 'offline' ? 'Printer offline' : 'Printer busy'} icon="printer" onPress={print} disabled={busy || !!sending || !ready} />
+              ) : null}
+              {job?.state === 'done' && !stale ? (
+                <Pill title="Add to queue" icon="history" kind="soft" onPress={addToQueue} disabled={busy} />
               ) : null}
             </View>
           ) : null}

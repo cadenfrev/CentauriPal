@@ -80,3 +80,18 @@ test('A pre-sliced plate only goes to the same printer model', async () => {
   assert.equal(sameMachine({ brand: 'bambu', model: 'P1S' }, 'Bambu Lab A1'), false);
   assert.equal(sameMachine({ brand: 'elegoo' }, 'Elegoo Centauri Carbon'), true);
 });
+
+test('Filament check: spool, AMS slots, and unknown', async () => {
+  const { checkFilament } = await import('../src/filamentCheck.js');
+  const job = { summary: { grams: 100, gramsPer: [100] } };
+  const elegoo = { id: 'e', brand: 'elegoo' };
+  assert.equal(checkFilament({ job, printer: elegoo, spools: [{ id: 's', printerId: 'e', remainingG: 60, material: 'PLA' }] }).status, 'short');
+  assert.equal(checkFilament({ job, printer: elegoo, spools: [{ id: 's', printerId: 'e', remainingG: 500, material: 'PLA' }] }).status, 'ok');
+  assert.equal(checkFilament({ job, printer: elegoo, spools: [] }).status, 'unknown');
+  const multi = { summary: { grams: 150, gramsPer: [100, 50] } };
+  const bambu = { id: 'b', brand: 'bambu' };
+  const r = checkFilament({ job: multi, printer: bambu, trays: [{ slot: 0, grams: 800, type: 'PLA' }, { slot: 1, grams: 20, type: 'PLA' }] });
+  assert.equal(r.status, 'short');
+  assert.match(r.message, /slot 2/);
+  assert.equal(checkFilament({ job: multi, printer: bambu, trays: [{ slot: 0, grams: 800 }, { slot: 1, grams: null }] }).status, 'unknown');
+});

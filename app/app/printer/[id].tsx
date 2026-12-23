@@ -5,6 +5,7 @@ import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'r
 import { HistoryRow } from '@/components/HistoryRow';
 import { FadeIn, HoldButton, Pill, PillTabs, PressScale, Skeleton, Toggle } from '@/components/motion';
 import { dash as styles, HeroCard, HeroSkeleton, Tile } from '@/components/dashboard';
+import { QueueNext } from '@/components/QueueNext';
 import { Card, Empty, Icon, ScreenHeader } from '@/components/ui';
 import { WebFrame } from '@/components/WebFrame';
 import { useTheme } from '@/constants/Colors';
@@ -113,6 +114,8 @@ export default function PrinterScreen() {
       ) : null}
 
       {s ? <FadeIn><HeroCard s={s} live={live} local={conn.kind === 'local'} offlineHint={isBambu ? 'The bridge cannot reach this printer. Check that it is on, on Wi-Fi, and that the access code is still right (it changes if you reset LAN mode).' : undefined} /></FadeIn> : <HeroSkeleton />}
+
+      {conn.kind === 'bridge' && id ? <QueueNext printerId={String(id)} /> : null}
 
       <Card style={{ padding: 0, overflow: 'hidden', gap: 0 }}>
         <View style={styles.cardHead}>

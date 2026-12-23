@@ -55,7 +55,7 @@ test('G-code summary and preview', () => {
     ';LAYER_CHANGE', 'G1 Z0.4', 'G1 X0 Y0 E1', ';TYPE:Skirt', 'G1 X50 Y50 E1',
     '; filament used [mm] = 120.5', '; total filament used [g] = 0.36', '; estimated printing time (normal mode) = 1h 2m 3s',
   ].join('\n');
-  assert.deepEqual(summarizeGcode(g), { layers: 2, heightMm: 0.4, grams: 0.4, filamentMm: 121, seconds: 3723 });
+  assert.deepEqual(summarizeGcode(g), { layers: 2, heightMm: 0.4, grams: 0.4, gramsPer: [], filamentMm: 121, seconds: 3723 });
   const pv = previewFromGcode(g);
   assert.equal(pv.layers.length, 2);
   assert.deepEqual(pv.layers[0].paths, [[0, 0, 10, 0, 10, 10], [20, 20, 25, 20]]);

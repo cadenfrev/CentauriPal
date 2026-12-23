@@ -169,6 +169,23 @@ export default function SettingsScreen() {
         ) : null}
 
         {settings.mode === 'bridge' ? (
+          <PressScale onPress={() => router.push('/queue')}>
+            <Card>
+              <View style={styles.rowBetween}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <Icon name="history" size={18} color={t.text} />
+                  <View style={{ flex: 1, gap: 2 }}>
+                    <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Print queue</Text>
+                    <Text style={{ color: t.muted, fontSize: 13 }}>Line up prints and start each when the plate is clear</Text>
+                  </View>
+                </View>
+                <Icon name="chevron" size={14} color={t.muted} />
+              </View>
+            </Card>
+          </PressScale>
+        ) : null}
+
+        {settings.mode === 'bridge' ? (
           <PressScale onPress={() => router.push('/pro')}>
             <Card>
               <View style={styles.rowBetween}>
