@@ -1,0 +1,61 @@
+# Builds the Windows installer (Spoolink-Setup-<version>.exe) whenever the
+# computer side changes, and publishes it on the Releases page.
+name: Windows installer
+
+on:
+  push:
+    branches: [main]
+    paths: ['bridge/**', '.github/workflows/windows-installer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-installer
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install NSIS
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq nsis zip
+
+      - name: Build the installer
+        run: |
+          bash bridge/windows/installer/build.sh "$PWD/dist"
+          VERSION=$(node -p "require('./bridge/package.json').version")
+          echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spoolink-windows
+          path: dist/*.exe
+
+      # One release per version; a rebuild of the same version replaces the file.
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="windows-${VERSION}"
+          EXE="dist/Spoolink-Setup-${VERSION}.exe"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$EXE" --clobber
+          else
+            gh release create "$TAG" "$EXE" \
+              --title "Spoolink for Windows ${VERSION}" \
+              --latest=false \
+              --notes "The Spoolink helper for your Windows computer.
+
+          Download **Spoolink-Setup-${VERSION}.exe** below and open it. No admin rights needed. If Windows shows \"Windows protected your PC\", click **More info**, then **Run anyway** (the installer isn't code-signed yet).
+
+          It installs Spoolink, starts it with Windows, downloads the slicer, and walks you through Tailscale so the app works away from home. Then open Spoolink and scan its QR code with the Spoolink app on your phone."
+          fi
