@@ -5,6 +5,7 @@ import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { FadeIn, Pill, PillTabs, PressScale, Skeleton } from '@/components/motion';
 import { Body, Button, Card, Empty, Field, Icon, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
+import { QueueCard } from '@/components/QueueCard';
 import { Project, ProjectStatus } from '@/lib/api';
 import { notify } from '@/lib/confirm';
 import { relativeDate } from '@/lib/format';
@@ -80,6 +81,7 @@ export default function ProjectsScreen() {
             title="Projects"
             right={!adding ? <Pill title="New" icon="plus" onPress={() => setAdding(true)} /> : null}
           />
+          <QueueCard />
           <PillTabs
             value={filter}
             onChange={setFilter}

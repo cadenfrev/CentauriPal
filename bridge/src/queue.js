@@ -28,9 +28,9 @@ export class PrintQueue {
   waiting(printerId) { return this.items.filter((x) => x.printerId === printerId && x.state === 'waiting'); }
   next(printerId) { return this.waiting(printerId)[0] || null; }
 
-  add({ sliceId, printerId, name }) {
+  add({ sliceId, printerId, name, repeat = false }) {
     if (!sliceId || !printerId) throw Object.assign(new Error('Pick a sliced model and a printer'), { status: 400 });
-    if (this.items.some((x) => x.sliceId === sliceId && x.printerId === printerId && x.state === 'waiting')) {
+    if (!repeat && this.items.some((x) => x.sliceId === sliceId && x.printerId === printerId && x.state === 'waiting')) {
       throw Object.assign(new Error('That one is already in the queue'), { status: 409 });
     }
     if (this.items.filter((x) => x.state === 'waiting').length >= 50) throw Object.assign(new Error('The queue is full (50 jobs)'), { status: 400 });

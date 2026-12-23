@@ -9,7 +9,8 @@ import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { discover } from './sdcp.js';
 import { DEFAULT_SETTINGS, ProjectStore } from './store.js';
-import { stlBounds, writeTrianglesStl } from './stl.js';
+import { stlBounds, writeTrianglesStl, readTriangles } from './stl.js';
+import { projectParts, suggestSchedule, meshVolume, localDay } from './schedule.js';
 import { readThreeMf, gcodePrinter, sameMachine } from './threemfRead.js';
 import { License } from './license.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
@@ -41,7 +42,7 @@ const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
 const queue = new PrintQueue(config.dataDir);
 const shares = new ShareLinks(config.dataDir);
-const VERSION = '2.6.0';
+const VERSION = '2.7.0';
 // An installed copy lives in %LOCALAPPDATA%\CentauriAnywhere with its own node.
 const installDir = /[\\/]CentauriAnywhere[\\/]node[\\/]node\.exe$/i.test(process.execPath) ? path.dirname(path.dirname(process.execPath)) : null;
 const updater = new Updater({ dataDir: config.dataDir, version: VERSION, log, installDir, isBusy: () => busyReason({ registry, slicer, queue }) });
@@ -53,6 +54,47 @@ const pairing = new Pairing({ token: config.token, port: config.port, log });
 const watcher = new Watcher({ dataDir: config.dataDir, registry, log });
 watcher.sliceFor = (printerId) => sliceFor(printerId);
 watcher.queueNext = (printerId) => queue.next(printerId);
+// The next scheduled part for a printer, within the next day and a half.
+// Telling the person about it here counts as its reminder.
+const timeOf = (iso) => new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+watcher.scheduleNext = (printerId) => {
+  const soon = Date.now() + 36 * 3_600_000;
+  const plan = filament.book.plans
+    .filter((x) => x.printerId === printerId && x.status === 'planned' && x.start && Date.parse(x.start) < soon && Date.parse(x.start) > Date.now() - 12 * 3_600_000)
+    .sort((a, b) => a.start.localeCompare(b.start))[0];
+  if (!plan) return null;
+  plan.notifiedAt = new Date().toISOString();
+  filament.save();
+  return { title: plan.title, when: Date.parse(plan.start) > Date.now() + 10 * 60_000 ? timeOf(plan.start) : null };
+};
+// When a scheduled part's start time comes and its printer is free, tell the
+// phones it's ready to start. A printer still busy gets its reminder in the
+// "finished" alert instead.
+function remindScheduled() {
+  const now = Date.now();
+  let changed = false;
+  for (const plan of filament.book.plans) {
+    if (plan.status !== 'planned' || !plan.start || plan.notifiedAt || !plan.printerId) continue;
+    const at = Date.parse(plan.start);
+    if (at > now + 2 * 60_000 || at < now - 12 * 3_600_000) continue;
+    const printer = registry.get(plan.printerId);
+    if (!printer) continue;
+    const state = registry.status(printer.id)?.state;
+    if (!['idle', 'complete', 'stopped'].includes(state)) continue;
+    plan.notifiedAt = new Date().toISOString();
+    changed = true;
+    const queued = queue.next(printer.id);
+    const first = queued && plan.sliceId && queued.sliceId === plan.sliceId;
+    watcher.raise(printer, {
+      kind: 'next',
+      title: `Next part ready for ${printer.name}`,
+      message: `${plan.title} is up next on your schedule. ${first ? 'It\'s first in the print queue: clear the plate, then tap Start next in Spoolink.' : 'Clear the plate, then start it in Spoolink.'}`,
+      priority: 3, tags: 'calendar',
+    }).catch(() => {});
+  }
+  if (changed) filament.save();
+}
+setInterval(remindScheduled, 60_000).unref?.();
 if (slicer.orca) log.info?.(`[slicer] using OrcaSlicer at ${slicer.orca.bin}`); else log.info?.('[slicer] OrcaSlicer not found; slicing is off');
 
 // First start: use PRINTER_IP, or look for an Elegoo printer on the network.
@@ -248,6 +290,7 @@ async function handleApi(req, res, url) {
     if (!c && m === 'GET') return send(res, 200, p);
     if (!c && m === 'PATCH') return send(res, 200, store.update(b, await readJson(req)));
     if (!c && m === 'DELETE') { store.remove(b); return send(res, 200, { ok: true }); }
+    if (c === 'schedule') return projectSchedule(req, res, p, d, m);
     if (c === 'models' && !d && m === 'POST') return uploadModel(req, res, p, url.searchParams.get('from'));
     if (c === 'models' && d && m === 'PATCH') {
       const model = store.updateModel(b, d, await readJson(req));
@@ -655,6 +698,86 @@ async function printerRoute(req, res, url, id, rest) {
     if (b === 'stream') return d.camera.stream(req, res);
   }
 
+  return send(res, 404, { error: 'not found' });
+}
+
+// ---------- Project schedule ----------
+const volumes = new Map();
+function modelVolume(m) {
+  const key = `${m.id}:${m.size}`;
+  if (!volumes.has(key)) {
+    let v = null;
+    try { v = meshVolume(readTriangles(store.modelPath(m.id))); } catch { /* no mesh */ }
+    volumes.set(key, v);
+  }
+  return volumes.get(key);
+}
+function schedulePrinters() {
+  return registry.list.map((p) => {
+    const s = registry.status(p.id);
+    const busy = ['printing', 'paused', 'pausing', 'preparing', 'busy'].includes(s?.state);
+    return { id: p.id, name: p.name, brand: p.brand, model: p.model || null, state: s?.state || 'offline', busyUntil: busy && s?.job?.remainingSec != null ? Date.now() + s.job.remainingSec * 1000 : null };
+  });
+}
+function scheduledPlans(projectId) {
+  return filament.book.plans.filter((x) => x.projectId === projectId && x.scheduleId && x.status === 'planned');
+}
+async function projectSchedule(req, res, project, d, m) {
+  const printers = schedulePrinters();
+  const parts = () => projectParts(project, slicer.list(), printers, modelVolume);
+  if (!d && m === 'GET') return send(res, 200, { parts: parts(), printers, planned: scheduledPlans(project.id) });
+  if (d === 'suggest' && m === 'POST') {
+    const body = await readJson(req);
+    const want = new Map((Array.isArray(body.parts) ? body.parts : []).map((x) => [String(x.modelId), x]));
+    const chosen = parts().filter((x) => want.has(x.modelId)).map((x) => ({ ...x, copies: Number(want.get(x.modelId).copies ?? x.copies) }));
+    const use = Array.isArray(body.printerIds) && body.printerIds.length ? printers.filter((x) => body.printerIds.includes(x.id)) : printers;
+    if (!use.length) return send(res, 400, { error: 'Add a printer first' });
+    if (!chosen.length) return send(res, 400, { error: 'Pick at least one part to print' });
+    const num = (v, lo, hi, dflt) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.min(hi, Math.max(lo, Number(v))) : dflt);
+    return send(res, 200, suggestSchedule({
+      parts: chosen,
+      printers: use,
+      pace: { days: body.days ? num(body.days, 1, 365, null) : null },
+      startHour: num(body.startHour, 0, 23.5, 8),
+      endHour: num(body.endHour, 0.5, 24, 22),
+      gapMin: num(body.gapMin, 0, 240, 15),
+    }));
+  }
+  if (!d && m === 'POST') {
+    // Save a suggestion on the calendar, replacing this project's earlier one.
+    const body = await readJson(req);
+    const items = (Array.isArray(body.items) ? body.items : []).slice(0, 300);
+    if (!items.length) return send(res, 400, { error: 'Nothing to put on the calendar' });
+    const scheduleId = crypto.randomBytes(6).toString('hex');
+    let queued = 0;
+    filament.change((f) => {
+      for (const old of scheduledPlans(project.id)) f.removePlan(old.id);
+      for (const it of items) {
+        if (!it?.start || isNaN(Date.parse(it.start))) continue;
+        f.addPlan({
+          title: String(it.name || 'Print'), date: localDay(Date.parse(it.start)), start: it.start, end: it.end,
+          printerId: registry.get(String(it.printerId)) ? String(it.printerId) : null,
+          projectId: project.id, modelId: it.modelId || null, sliceId: it.sliceId || null, scheduleId,
+          hours: Number.isFinite(Number(it.seconds)) ? Math.round((Number(it.seconds) / 3600) * 10) / 10 : null,
+          grams: it.grams != null && Number.isFinite(Number(it.grams)) ? Number(it.grams) : null,
+          notes: `Part of ${project.name}`,
+        });
+      }
+    });
+    if (body.queue) {
+      // Line up the parts that already have a slice for their printer, in order.
+      for (const it of [...items].sort((a, b) => String(a.start).localeCompare(String(b.start)))) {
+        const job = it.sliceId && slicer.get(String(it.sliceId));
+        if (!job || job.state !== 'done' || !registry.get(String(it.printerId))) continue;
+        try { queue.add({ sliceId: job.id, printerId: String(it.printerId), name: String(it.name || job.modelName), repeat: true }); queued++; } catch { /* queue full */ }
+      }
+    }
+    return send(res, 201, { planned: scheduledPlans(project.id), queued, ...filament.book.snapshot() });
+  }
+  if (!d && m === 'DELETE') {
+    filament.change((f) => { for (const old of scheduledPlans(project.id)) f.removePlan(old.id); });
+    return send(res, 200, { planned: [] });
+  }
   return send(res, 404, { error: 'not found' });
 }
 

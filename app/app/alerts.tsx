@@ -14,7 +14,7 @@ import { phoneNotifyNote, phoneNotifyOn, phoneNotifySupport, turnOffPhoneNotify,
 import { useSettings } from '@/lib/settings';
 
 const SENS = [{ value: '0.7', label: 'Relaxed' }, { value: '1', label: 'Normal' }, { value: '1.4', label: 'Eager' }];
-const KIND_ICON = { error: 'warning', failure: 'eye', paused: 'pause', done: 'check' } as const;
+const KIND_ICON = { error: 'warning', failure: 'eye', paused: 'pause', done: 'check', next: 'calendar' } as const;
 
 function randomTopic() {
   const chars = 'abcdefghijkmnpqrstuvwxyz23456789';
@@ -190,7 +190,7 @@ function Row({ title, sub, value, onChange, disabled }: { title: string; sub: st
 
 function EventRow({ e, thumb }: { e: AlertEvent; thumb: string | null }) {
   const t = useTheme();
-  const tone = e.kind === 'done' ? t.good : e.kind === 'error' ? t.bad : t.warn;
+  const tone = e.kind === 'done' || e.kind === 'next' ? t.good : e.kind === 'error' ? t.bad : t.warn;
   return (
     <PressScale onPress={() => router.push({ pathname: '/alert/[id]', params: { id: e.id } })}>
       <View style={styles.event}>

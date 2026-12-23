@@ -6,7 +6,8 @@ import { useCallback, useState } from 'react';
 import { Linking, Platform, Text, View } from 'react-native';
 
 import { Pill, Toggle } from '@/components/motion';
-import { Card, Label } from '@/components/ui';
+import { Card } from '@/components/ui';
+import { CardHeader, SETTING_COLORS } from '@/components/SettingsRow';
 import { useTheme } from '@/constants/Colors';
 import type { UpdateInfo } from '@/lib/api';
 import { AppUpdate, appVersion, checkAppUpdate, selfUpdates } from '@/lib/appUpdate';
@@ -51,7 +52,7 @@ export function UpdatesCard() {
 
   return (
     <Card>
-      <Label>Updates</Label>
+      <CardHeader icon="update" color={SETTING_COLORS.updates} title="Updates" />
       {u ? (
         <View style={{ gap: 8 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>

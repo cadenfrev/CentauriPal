@@ -3,6 +3,7 @@ import { Platform, Text, View } from 'react-native';
 
 import { Toggle } from '@/components/motion';
 import { Card } from '@/components/ui';
+import { IconBadge, SETTING_COLORS } from '@/components/SettingsRow';
 import { useTheme } from '@/constants/Colors';
 import { launchSoundOn, playLaunchSound, setLaunchSound } from '@/lib/launchSound';
 
@@ -15,6 +16,7 @@ export function SoundSetting() {
   return (
     <Card>
       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+        <IconBadge icon="sound" color={SETTING_COLORS.sound} />
         <View style={{ flex: 1, gap: 2 }}>
           <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Opening sound</Text>
           <Text style={{ color: t.muted, fontSize: 13, lineHeight: 18 }}>

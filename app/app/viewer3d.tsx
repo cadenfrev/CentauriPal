@@ -1,10 +1,10 @@
 import * as ScreenOrientation from 'expo-screen-orientation';
-import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect } from 'react';
+import { Stack, useLocalSearchParams } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { Platform } from 'react-native';
 import { StyleSheet, Text, View } from 'react-native';
 
-import { Pill } from '@/components/motion';
+import { ProPopup } from '@/components/ProPopup';
 import { UpdateComputer } from '@/components/UpdateComputer';
 import { canSlice, usePro } from '@/lib/pro';
 import { WebFrame } from '@/components/WebFrame';
@@ -28,6 +28,10 @@ export default function Viewer3DScreen() {
   );
   const { license } = usePro(api?.extras);
   const locked = tools && !!license && !canSlice(license, String(p.model));
+  // Pro offer: shows once when the slicer opens, then again on every Slice tap.
+  const [offer, setOffer] = useState(false);
+  const [offered, setOffered] = useState(false);
+  useEffect(() => { if (locked && !offered) { setOffer(true); setOffered(true); } }, [locked, offered]);
   // Turn the phone sideways for the tools as a side bar next to the model.
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -38,18 +42,9 @@ export default function Viewer3DScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: t.background }}>
       <Stack.Screen options={{ title: tools ? 'Slicer' : p.slice ? 'Sliced preview' : '3D preview' }} />
-      <WebFrame source={source} style={StyleSheet.absoluteFill} />
+      <WebFrame source={source} style={StyleSheet.absoluteFill} onMessage={(m) => { if (m?.type === 'spoolink-pro') setOffer(true); }} />
       {tools ? <View style={{ position: 'absolute', left: 10, right: 10, bottom: 10 }} pointerEvents="none"><UpdateComputer compact /></View> : null}
-      {locked ? (
-        <View style={[styles.lock, { backgroundColor: t.card, borderColor: t.border }]}>
-          <Text style={{ color: t.text, fontSize: 14, flex: 1 }}>Look around and edit freely. Slicing needs Spoolink Pro{license?.freeTry.used ? '' : ', or try it free on a 3DBenchy'}.</Text>
-          <Pill small title="Options" onPress={() => router.push('/pro')} />
-        </View>
-      ) : null}
+      <ProPopup visible={offer} license={license} onClose={() => setOffer(false)} />
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  lock: { position: 'absolute', left: 10, right: 10, bottom: 44, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, paddingLeft: 14, borderRadius: 16, borderWidth: 1 },
-});

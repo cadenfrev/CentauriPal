@@ -276,7 +276,9 @@ async function api(path, init = {}) {
   if (!res.ok) {
     let m = `HTTP ${res.status}`;
     try { m = (await res.json()).error || m; } catch { /* not json */ }
-    throw new Error(res.status === 404 && !/found/.test(m) ? 'This model no longer exists.' : m);
+    const err = new Error(res.status === 404 && !/found/.test(m) ? 'This model no longer exists.' : m);
+    err.status = res.status;
+    throw err;
   }
   return res;
 }
@@ -1312,6 +1314,13 @@ function enterPanel(p) {
   renderPanel();
 }
 
+// Messages to the Spoolink app around this page (phone app or web app).
+function tellApp(msg) {
+  const text = JSON.stringify(msg);
+  if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(text);
+  else if (window.parent !== window) window.parent.postMessage(msg, '*');
+}
+
 async function sliceNow() {
   await flushSettings();
   if (!(await saveAll())) return;
@@ -1338,7 +1347,11 @@ async function sliceNow() {
     renderPanel();
     fitView();
   } catch (e) {
-    status(e.message, 'bad');
+    if (e.status === 402) {
+      // Not Pro: the app shows its Spoolink Pro popup again.
+      tellApp({ type: 'spoolink-pro' });
+      status('Slicing needs Spoolink Pro.', 'bad');
+    } else status(e.message, 'bad');
   } finally { slicing = null; renderFoot(); }
 }
 

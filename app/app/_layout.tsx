@@ -89,6 +89,7 @@ function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="project/[id]" options={{ title: 'Project' }} />
         <Stack.Screen name="model/[id]" options={{ title: '3D preview' }} />
         <Stack.Screen name="printer/[id]" options={{ title: 'Printer' }} />
+        <Stack.Screen name="printers/index" options={{ title: 'Printers' }} />
         <Stack.Screen name="printers/add" options={{ title: 'Add printer', presentation: 'modal' }} />
         <Stack.Screen name="viewer3d" options={{ title: '3D preview' }} />
         <Stack.Screen name="pair" options={{ title: 'Connect' }} />
@@ -96,6 +97,7 @@ function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="alerts" options={{ title: 'Alerts' }} />
         <Stack.Screen name="pro" options={{ title: 'Spoolink Pro' }} />
         <Stack.Screen name="queue" options={{ title: 'Print queue' }} />
+        <Stack.Screen name="schedule/[id]" options={{ title: 'Schedule' }} />
         <Stack.Screen name="fix" options={{ title: 'Fix the print' }} />
         <Stack.Screen name="alert/[id]" options={{ title: 'Alert' }} />
         <Stack.Screen name="watch/[id]" options={{ title: 'Print watch' }} />

@@ -6,11 +6,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { PillTabs, PressScale, Toggle } from '@/components/motion';
 import { MoveCard } from '@/components/MoveCard';
 import { ThemeToggle } from '@/components/ThemeToggle';
-import { Body, Button, Card, Field, Icon, Label, ScreenHeader } from '@/components/ui';
+import { Body, Button, Card, Field, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
 import { UpdatesCard } from '@/components/UpdatesCard';
 import { SoundSetting } from '@/components/SoundSetting';
-import { BRAND_LABEL, client, normalizeUrl } from '@/lib/api';
+import { client, normalizeUrl } from '@/lib/api';
+import { appVersion } from '@/lib/appUpdate';
+import { CardHeader, SectionLabel, SETTING_COLORS, SettingsRow } from '@/components/SettingsRow';
 import { UpdateComputer } from '@/components/UpdateComputer';
 import { confirm } from '@/lib/confirm';
 import { usePrinters } from '@/lib/printers';
@@ -56,13 +58,39 @@ export default function SettingsScreen() {
     }
   };
 
+  const fullySetUp = paired || (settings.mode === 'local' && !!settings.api && !!printers?.length);
+  const [connOpen, setConnOpen] = useState(false);
+  const showConn = !fullySetUp || connOpen;
+  const connTitle = settings.mode === 'local'
+    ? 'Connected on home Wi-Fi'
+    : settings.via === 'home' ? 'Connected on home Wi-Fi' : settings.via === 'away' ? 'Connected from anywhere' : 'Connected';
+  const connSub = settings.mode === 'local'
+    ? 'Straight to your printers. Tap to change.'
+    : settings.publicUrl ? 'Switches between home Wi-Fi and the internet by itself. Tap to change.'
+    : settings.lanUrl ? 'Home Wi-Fi only for now. Tap to turn on away from home.'
+    : `${host(settings.url)}. Tap to change.`;
+  const printerNames = printers?.map((p) => p.name).join(', ');
+
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView style={{ backgroundColor: t.background }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        <ScreenHeader eyebrow="Connection, look and camera" title="Settings" />
-        {canLocal && !(settings.token && (settings.lanUrl || settings.publicUrl)) ? (
+        <ScreenHeader eyebrow="Connection, printers and app" title="Settings" />
+
+        <SectionLabel>Connection</SectionLabel>
+        {!showConn ? (
+          <SettingsRow
+            icon={settings.mode === 'local' || settings.via === 'home' ? 'wifi' : 'globe'}
+            color={SETTING_COLORS.connection}
+            title={connTitle}
+            subtitle={connSub}
+            onPress={() => setConnOpen(true)}
+            right={<View style={[styles.dot, { backgroundColor: t.good }]} />}
+          />
+        ) : null}
+
+        {showConn && canLocal && !(settings.token && (settings.lanUrl || settings.publicUrl)) ? (
           <Card>
-            <Label>How to connect</Label>
+            <CardHeader icon="wifi" color={SETTING_COLORS.connection} title="How to connect" />
             <PillTabs<ConnectionMode>
               value={tab}
               onChange={(m) => { setTab(m); if (m === 'bridge' && settings.url && settings.token) { settings.setConnectionMode('bridge'); settings.recheckRoute(); } if (m === 'local') settings.setConnectionMode('local'); }}
@@ -81,9 +109,9 @@ export default function SettingsScreen() {
           </Card>
         ) : null}
 
-        {tab === 'bridge' || !canLocal ? (
+        {showConn && (tab === 'bridge' || !canLocal) ? (
           <Card>
-            <Label>Your computer</Label>
+            <CardHeader icon="computer" color={SETTING_COLORS.connection} title="Your computer" />
             {paired ? (
               <View style={{ gap: 8 }}>
                 <View style={styles.statusLine}>
@@ -139,101 +167,43 @@ export default function SettingsScreen() {
           </Card>
         ) : null}
 
-        {paired && canLocal ? <MoveCard /> : null}
+        {showConn && fullySetUp ? (
+          <PressScale onPress={() => setConnOpen(false)}>
+            <Text style={{ color: t.muted, fontSize: 13, textAlign: 'center', paddingVertical: 4 }}>Done, fold this away</Text>
+          </PressScale>
+        ) : null}
+
+        {paired && canLocal && showConn ? <MoveCard /> : null}
 
         {settings.api && settings.mode === tab ? (
-          <Card>
-            <Label>Printers</Label>
-            {printers?.map((p) => (
-              <PressScale key={p.id} onPress={() => router.push({ pathname: '/printers/add', params: { id: p.id } })}>
-                <View style={[styles.found, { backgroundColor: t.track }]}>
-                  <View style={[styles.brandDot, { backgroundColor: p.brand === 'bambu' ? '#00ae42' : t.tint }]}>
-                    <Icon name="printer" size={15} color="#fff" />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: t.text, fontSize: 15, fontWeight: '600' }} numberOfLines={1}>{p.name}</Text>
-                    <Text style={{ color: t.muted, fontSize: 12 }}>{BRAND_LABEL[p.brand]} {p.model} · {p.ip}</Text>
-                  </View>
-                  <Icon name="chevron" size={14} color={t.muted} />
-                </View>
-              </PressScale>
-            ))}
-            {printers && !printers.length ? (
-              <Body style={{ color: t.muted, fontSize: 13 }}>
-                {settings.mode === 'local' ? 'Search your Wi-Fi to find your printer.' : 'The bridge has no printers yet.'}
-              </Body>
-            ) : null}
-            <Button title="Add printer" icon="plus" kind={printers?.length ? 'secondary' : 'primary'} onPress={() => router.push('/printers/add')} />
-            {settings.mode === 'local' ? (
-              <Body style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>Home Wi-Fi mode talks to Elegoo and Bambu Lab printers directly. Away from home, use Anywhere mode with the bridge.</Body>
-            ) : null}
-          </Card>
-        ) : null}
-
-        <UpdatesCard />
-
-        <SoundSetting />
-
-        {settings.mode === 'bridge' ? (
-          <PressScale onPress={() => router.push('/queue')}>
-            <Card>
-              <View style={styles.rowBetween}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-                  <Icon name="history" size={18} color={t.text} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Print queue</Text>
-                    <Text style={{ color: t.muted, fontSize: 13 }}>Line up prints and start each when the plate is clear</Text>
-                  </View>
-                </View>
-                <Icon name="chevron" size={14} color={t.muted} />
-              </View>
-            </Card>
-          </PressScale>
+          <>
+            <SectionLabel>Printing</SectionLabel>
+            <SettingsRow
+              icon="printer"
+              color={SETTING_COLORS.printers}
+              title={printers?.length ? `Printers (${printers.length})` : 'Printers'}
+              subtitle={printers?.length ? printerNames : 'Add your first printer'}
+              onPress={() => router.push('/printers')}
+            />
+          </>
         ) : null}
 
         {settings.mode === 'bridge' ? (
-          <PressScale onPress={() => router.push('/pro')}>
-            <Card>
-              <View style={styles.rowBetween}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-                  <Icon name="layers" size={18} color={t.text} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Spoolink Pro</Text>
-                    <Text style={{ color: t.muted, fontSize: 13 }}>The slicer, and a free 3DBenchy try</Text>
-                  </View>
-                </View>
-                <Icon name="chevron" size={14} color={t.muted} />
-              </View>
-            </Card>
-          </PressScale>
+          <>
+            <SettingsRow icon="bell" color={SETTING_COLORS.alerts} title="Alerts and print watch" subtitle="Phone alerts, camera failure check, auto-pause" onPress={() => router.push('/alerts')} />
+            <SettingsRow icon="pro" color={SETTING_COLORS.pro} title="Spoolink Pro" subtitle="The slicer, and a free 3DBenchy try" onPress={() => router.push('/pro')} />
+          </>
         ) : null}
 
-        {settings.mode === 'bridge' ? (
-          <PressScale onPress={() => router.push('/alerts')}>
-            <Card>
-              <View style={styles.rowBetween}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
-                  <Icon name="bell" size={18} color={t.text} />
-                  <View style={{ flex: 1, gap: 2 }}>
-                    <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>Alerts and print watch</Text>
-                    <Text style={{ color: t.muted, fontSize: 13 }}>Phone alerts, camera failure check, auto-pause</Text>
-                  </View>
-                </View>
-                <Icon name="chevron" size={14} color={t.muted} />
-              </View>
-            </Card>
-          </PressScale>
-        ) : null}
-
+        <SectionLabel>App</SectionLabel>
         <Card>
-          <Label>Appearance</Label>
-          <View style={styles.rowBetween}>
-            <View style={{ flex: 1, gap: 2 }}>
-              <Text style={{ color: t.text, fontSize: 16, fontWeight: '600' }}>{t.scheme === 'dark' ? 'Dark mode' : 'Light mode'}</Text>
-              <Text style={{ color: t.muted, fontSize: 13 }}>Tap the switch to change</Text>
-            </View>
-            <ThemeToggle />
-          </View>
+          <CardHeader
+            icon={t.scheme === 'dark' ? 'moon' : 'sun'}
+            color={SETTING_COLORS.look}
+            title={t.scheme === 'dark' ? 'Dark mode' : 'Light mode'}
+            subtitle="Tap the switch to change"
+            right={<ThemeToggle />}
+          />
           <View style={[styles.rowBetween, { marginTop: 4 }]}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={{ color: t.text, fontSize: 15, fontWeight: '500' }}>Match my phone</Text>
@@ -244,26 +214,17 @@ export default function SettingsScreen() {
         </Card>
 
         <Card>
-          <Label>Camera</Label>
+          <CardHeader icon="camera" color={SETTING_COLORS.camera} title="Camera" subtitle="Data saver shows a fresh still every 2 seconds instead of live video." />
           <PillTabs<CameraMode>
             value={settings.cameraMode}
             onChange={settings.setCameraMode}
             options={[{ value: 'live', label: 'Live video' }, { value: 'snapshot', label: 'Data saver' }]}
           />
-          <Body style={{ color: t.muted, fontSize: 13 }}>
-            Data saver shows a fresh still every 2 seconds instead of live video, which uses much less mobile data.
-          </Body>
         </Card>
 
-        {tab === 'bridge' ? (
-          <Card>
-            <Label>Viewing from anywhere</Label>
-            <Body style={{ color: t.muted, fontSize: 14, lineHeight: 20 }}>
-              The bridge runs on a computer at home next to your printer. To reach it away from home, use its Tailscale address
-              (install Tailscale on this phone and sign in with the same account) or your Cloudflare Tunnel address. See the README for setup.
-            </Body>
-          </Card>
-        ) : null}
+        <SoundSetting />
+
+        <UpdatesCard />
 
         {settings.api ? (
           <Button
@@ -274,7 +235,7 @@ export default function SettingsScreen() {
         ) : null}
 
         <View style={{ alignItems: 'center', marginTop: 8 }}>
-          <Text style={{ color: t.muted, fontSize: 12 }}>Spoolink 1.7.0</Text>
+          <Text style={{ color: t.muted, fontSize: 12 }}>Spoolink {appVersion}</Text>
         </View>
       </ScrollView>
     </KeyboardAvoidingView>

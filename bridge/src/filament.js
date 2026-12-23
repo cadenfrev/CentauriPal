@@ -50,6 +50,20 @@ function cleanPlan(input, prev = {}) {
   if (input.grams !== undefined) p.grams = num(input.grams, 0, 100000, null);
   if (input.hours !== undefined) p.hours = num(input.hours, 0, 1000, null);
   if (input.notes !== undefined) p.notes = clean(input.notes, 1000);
+  // Set by a project schedule: when it should start and end, and what prints.
+  const iso = (v) => (v && !isNaN(Date.parse(v)) ? new Date(v).toISOString() : null);
+  if (input.start !== undefined) p.start = iso(input.start);
+  if (input.end !== undefined) p.end = iso(input.end);
+  if (input.modelId !== undefined) p.modelId = input.modelId ? clean(input.modelId, 60) : null;
+  if (input.sliceId !== undefined) p.sliceId = input.sliceId ? clean(input.sliceId, 40) : null;
+  if (input.scheduleId !== undefined) p.scheduleId = input.scheduleId ? clean(input.scheduleId, 40) : null;
+  // Moved to another day by hand: keep its time of day, and remind again.
+  if (input.start === undefined && input.date !== undefined && p.start && prev.date && prev.date !== p.date) {
+    const shift = Date.parse(`${p.date}T00:00:00`) - Date.parse(`${prev.date}T00:00:00`);
+    p.start = new Date(Date.parse(p.start) + shift).toISOString();
+    if (p.end) p.end = new Date(Date.parse(p.end) + shift).toISOString();
+  }
+  if (p.start !== prev.start) p.notifiedAt = null;
   if (input.status !== undefined && PLAN_STATUSES.includes(input.status)) p.status = input.status;
   if (!p.title) throw Object.assign(new Error('Give the print a name'), { status: 400 });
   if (!p.date) throw Object.assign(new Error('Pick a day for this print'), { status: 400 });

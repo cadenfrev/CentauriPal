@@ -42,6 +42,12 @@ export const icons = {
   computer: { ios: 'desktopcomputer', android: 'computer', web: 'computer' },
   wifi: { ios: 'wifi', android: 'wifi', web: 'wifi' },
   globe: { ios: 'globe', android: 'public', web: 'public' },
+  pro: { ios: 'rosette', android: 'workspace_premium', web: 'workspace_premium' },
+  sound: { ios: 'music.note', android: 'music_note', web: 'music_note' },
+  queue: { ios: 'list.number', android: 'format_list_numbered', web: 'format_list_numbered' },
+  update: { ios: 'arrow.down.circle.fill', android: 'system_update', web: 'system_update' },
+  tune: { ios: 'slider.horizontal.3', android: 'tune', web: 'tune' },
+  schedule: { ios: 'calendar.badge.clock', android: 'event_upcoming', web: 'event_upcoming' },
 } satisfies Record<string, SymbolName>;
 
 export function Icon({ name, size = 20, color }: { name: keyof typeof icons; size?: number; color?: string }) {

@@ -1,4 +1,4 @@
-import * as DocumentPicker from 'expo-document-picker';
+import { pickAndUploadModels } from '@/lib/pickModels';
 import * as WebBrowser from 'expo-web-browser';
 import { router, Stack, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -7,6 +7,7 @@ import { ActivityIndicator, Image, KeyboardAvoidingView, Platform, Pressable, Sc
 import { Pill, PillTabs, ProgressButton, PressScale } from '@/components/motion';
 import { Body, Card, Empty, Icon, Label } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
+import { SETTING_COLORS, SettingsRow } from '@/components/SettingsRow';
 import { Model, Project, ProjectLink, ProjectStatus } from '@/lib/api';
 import { confirm, notify } from '@/lib/confirm';
 import { bytes, cleanFilename, relativeDate } from '@/lib/format';
@@ -64,31 +65,9 @@ export default function ProjectScreen() {
   };
 
   const pickAndUpload = async () => {
-    const res = await DocumentPicker.getDocumentAsync({
-      // Phones (iPhone Files especially) don't know an STL type and grey the
-      // files out when the picker asks for one, so allow any file and check
-      // the name afterwards.
-      type: '*/*',
-      multiple: true,
-      copyToCacheDirectory: true,
-    });
-    if (res.canceled) return;
-    const files = res.assets.filter((a) => /\.(stl|3mf)$/i.test(a.name));
-    if (!files.length) return notify('Not a model file', 'Pick a file that ends in .stl or .3mf.');
-    if (api.kind === 'local' && files.some((f) => /\.3mf$/i.test(f.name))) {
-      return notify('3MF needs your computer', 'Opening 3MF projects runs in Spoolink on your computer. Connect through it in Settings, or pick an STL file.');
-    }
-    setUpload(0);
     try {
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const r = await api.uploadModel(project.id, { uri: f.uri, name: f.name, mimeType: f.mimeType, file: f.file }, (x) =>
-          setUpload((i + x) / files.length),
-        );
-        setProject(r.project);
-      }
-      setUpload(1);
-      await new Promise((r) => setTimeout(r, 450));
+      const p = await pickAndUploadModels(api, project.id, setUpload);
+      if (p) { setProject(p); await new Promise((r) => setTimeout(r, 450)); }
     } catch (e: any) {
       notify('Upload failed', e.message);
     } finally {
@@ -206,6 +185,16 @@ export default function ProjectScreen() {
           )}
           <ProgressButton title="Upload STL or 3MF" progress={upload} onPress={pickAndUpload} doneTitle="Uploaded" />
         </Card>
+
+        {api.extras ? (
+          <SettingsRow
+            icon="schedule"
+            color={SETTING_COLORS.queue}
+            title="Schedule this project"
+            subtitle="See how long the prints take, pick how fast, and get a plan on the calendar"
+            onPress={() => router.push({ pathname: '/schedule/[id]', params: { id: project.id, name: project.name } })}
+          />
+        ) : null}
 
         <Card>
           <Label>Model links</Label>

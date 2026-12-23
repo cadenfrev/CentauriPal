@@ -151,7 +151,11 @@ export class Watcher extends EventEmitter {
       }
       if (this.settings.notifyDone && now.state === 'complete' && prev.state !== 'complete' && ACTIVE.concat('paused').includes(prev.state)) {
         const up = this.queueNext?.(p.id);
-        this.raise(p, { kind: 'done', title: `${p.name} finished`, message: `Your print is done${name}. ${up ? `Next in the queue: ${up.name}. Clear the plate, then tap Start next in Spoolink.` : 'The bed is ready to clear.'}`, priority: 3, tags: 'white_check_mark', snapshot: true });
+        const plan = up ? null : this.scheduleNext?.(p.id);
+        const after = up ? `Next in the queue: ${up.name}. Clear the plate, then tap Start next in Spoolink.`
+          : plan ? `Next in your schedule: ${plan.title}${plan.when ? `, planned for ${plan.when}` : ''}. Clear the plate, then start it in Spoolink.`
+          : 'The bed is ready to clear.';
+        this.raise(p, { kind: 'done', title: `${p.name} finished`, message: `Your print is done${name}. ${after}`, priority: 3, tags: 'white_check_mark', snapshot: true });
       }
       // A new print resets the camera check.
       if (ACTIVE.includes(now.state) && !ACTIVE.includes(prev.state) && prev.state !== 'paused') this.watch.delete(p.id);

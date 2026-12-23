@@ -2,7 +2,7 @@
   "expo": {
     "name": "Spoolink",
     "slug": "centauri-anywhere",
-    "version": "2.6.0",
+    "version": "2.7.0",
     "orientation": "default",
     "icon": "./assets/images/icon.png",
     "scheme": [
@@ -30,7 +30,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.cadenfrev.centaurianywhere",
-      "versionCode": 28,
+      "versionCode": 29,
       "blockedPermissions": [
         "android.permission.RECORD_AUDIO"
       ]

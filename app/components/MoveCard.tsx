@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Text, View } from 'react-native';
 
-import { Body, Button, Card, Label, ProgressBar } from '@/components/ui';
+import { Body, Button, Card, ProgressBar } from '@/components/ui';
+import { CardHeader, SETTING_COLORS } from '@/components/SettingsRow';
 import { useTheme } from '@/constants/Colors';
 import { hasLocalData, localCounts, LocalCounts, moveToComputer, MoveResult } from '@/lib/moveToComputer';
 import { usePrinters } from '@/lib/printers';
@@ -64,7 +65,7 @@ export function MoveCard({ auto = false, onDone }: { auto?: boolean; onDone?: (r
 
   return (
     <Card>
-      <Label>Home Wi-Fi printers and projects</Label>
+      <CardHeader icon="folder" color={SETTING_COLORS.projects} title="Home Wi-Fi printers and projects" />
       {step ? (
         <View style={{ gap: 8 }}>
           <Body style={{ fontSize: 14 }}>{step.text}</Body>

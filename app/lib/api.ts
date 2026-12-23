@@ -233,7 +233,7 @@ export type AlertSettings = {
 export type Detection = { c: number; box: number[] };
 export type AlertEvent = {
   id: string;
-  kind: 'error' | 'done' | 'failure' | 'paused';
+  kind: 'error' | 'done' | 'failure' | 'paused' | 'next';
   title: string;
   message: string;
   printerId: string;
@@ -278,6 +278,10 @@ export type BridgeExtras = {
   shareCreate: (printerId: string, hours: number) => Promise<ShareInfo & { link: ShareLink }>;
   shareRevoke: (id: string) => Promise<ShareInfo>;
   queue: () => Promise<{ items: QueueItem[] }>;
+  schedule: (projectId: string) => Promise<{ parts: SchedulePart[]; printers: SchedulePrinter[]; planned: Plan[] }>;
+  scheduleSuggest: (projectId: string, req: ScheduleRequest) => Promise<ScheduleSuggestion>;
+  scheduleSave: (projectId: string, items: ScheduleItem[], queue: boolean) => Promise<{ planned: Plan[]; queued: number }>;
+  scheduleClear: (projectId: string) => Promise<{ planned: Plan[] }>;
   queueAdd: (sliceId: string, printerId: string) => Promise<{ items: QueueItem[] }>;
   queueRemove: (id: string) => Promise<{ items: QueueItem[] }>;
   queueMove: (id: string, dir: 'up' | 'down') => Promise<{ items: QueueItem[] }>;
@@ -360,9 +364,32 @@ export type Plan = {
   hours: number | null;
   notes: string;
   status: PlanStatus;
+  // Set when a project schedule made it.
+  start?: string | null;
+  end?: string | null;
+  modelId?: string | null;
+  sliceId?: string | null;
+  scheduleId?: string | null;
   usageId: string | null;
   createdAt: string;
 };
+export type ScheduleSource = 'file' | 'slice' | 'similar' | 'estimate';
+export type ScheduleEstimate = { seconds: number; grams: number | null; sliceId: string | null; source: ScheduleSource };
+export type SchedulePart = {
+  modelId: string; name: string; copies: number; presliced: boolean;
+  seconds: number | null; grams: number | null; source: ScheduleSource | null;
+  printers: Record<string, ScheduleEstimate>;
+};
+export type SchedulePrinter = { id: string; name: string; brand: string; model: string | null; state: string; busyUntil: number | null };
+export type ScheduleItem = {
+  modelId: string; name: string; printerId: string; printerName: string; start: string; end: string;
+  seconds: number; grams: number | null; sliceId: string | null; source: ScheduleSource;
+};
+export type ScheduleSuggestion = {
+  items: ScheduleItem[]; skipped: { modelId: string; name: string; reason: string }[];
+  finish: string | null; deadline: string | null; fits: boolean; printSeconds: number; estimated: boolean;
+};
+export type ScheduleRequest = { parts: { modelId: string; copies: number }[]; printerIds: string[]; days: number | null; startHour: number; endHour: number; gapMin?: number };
 export type PlanInput = Partial<Omit<Plan, 'id' | 'usageId' | 'createdAt'>>;
 export type FilamentStats = {
   monthG: number;
@@ -526,6 +553,10 @@ export function client(conn: Connection): Client {
     shareCreate: (printerId, hours) => call(`/api/share`, json('POST', { printerId, hours })),
     shareRevoke: (id) => call(`/api/share/${id}`, { method: 'DELETE' }),
     queue: () => call(`/api/queue`),
+    schedule: (id) => call(`/api/projects/${id}/schedule`),
+    scheduleSuggest: (id, req) => call(`/api/projects/${id}/schedule/suggest`, json('POST', req)),
+    scheduleSave: (id, items, queue) => call(`/api/projects/${id}/schedule`, json('POST', { items, queue })),
+    scheduleClear: (id) => call(`/api/projects/${id}/schedule`, json('DELETE')),
     queueAdd: (sliceId, printerId) => call(`/api/queue`, json('POST', { sliceId, printerId })),
     queueRemove: (id) => call(`/api/queue/${id}`, { method: 'DELETE' }),
     queueMove: (id, dir) => call(`/api/queue/${id}/move`, json('POST', { dir })),

@@ -13,6 +13,8 @@ import { confirm, notify } from '@/lib/confirm';
 import { duration, sameMachine } from '@/lib/format';
 import { usePrinters } from '@/lib/printers';
 import { useSettings } from '@/lib/settings';
+import { usePro } from '@/lib/pro';
+import { ProPopup } from '@/components/ProPopup';
 
 type Props = { modelId: string; color: string; beforeSlice: () => Promise<void>; onTouching?: (on: boolean) => void };
 
@@ -69,6 +71,8 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
   const doneId = job?.state === 'done' ? job.id : null;
   // Enough filament for this slice on the chosen printer?
   const [fil, setFil] = useState<FilamentCheck | null>(null);
+  const [offer, setOffer] = useState(false);
+  const { license } = usePro(extras);
   useEffect(() => {
     setFil(null);
     if (!extras || !doneId || !printerId) return;
@@ -107,7 +111,7 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
       follow(j.id);
     } catch (e: any) {
       if (e.status === 402) {
-        if (await confirm('Spoolink Pro', e.message, 'See options')) router.push('/pro');
+        setOffer(true);
       } else notify('Could not slice', e.message);
     } finally { setBusy(false); }
   };
@@ -269,6 +273,7 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
           ) : null}
         </>
       )}
+      <ProPopup visible={offer} license={license} onClose={() => setOffer(false)} />
     </Card>
   );
 }

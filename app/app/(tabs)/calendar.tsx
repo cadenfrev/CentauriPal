@@ -6,7 +6,9 @@ import { SpoolDot } from '@/components/controls';
 import { FadeIn, Pill, PressScale, tick } from '@/components/motion';
 import { Card, Empty, Icon, Label, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
-import type { HistoryItem, Plan } from '@/lib/api';
+import type { HistoryItem, Plan, Project } from '@/lib/api';
+import { SETTING_COLORS, SettingsRow } from '@/components/SettingsRow';
+import { notify } from '@/lib/confirm';
 import { dayKey, grams, spoolLabel, today, useFilament } from '@/lib/filamentState';
 import { cleanFilename, duration } from '@/lib/format';
 import { usePrinters } from '@/lib/printers';
@@ -39,7 +41,7 @@ export default function CalendarScreen() {
 
   useFocusEffect(useCallback(() => { loadHistory(); reload(); }, [loadHistory, reload]));
 
-  const plansByDay = useMemo(() => group(data?.plans || [], (p) => p.date), [data?.plans]);
+  const plansByDay = useMemo(() => group([...(data?.plans || [])].sort(byStart), (p) => p.date), [data?.plans]);
   const doneByDay = useMemo(() => group(finished, (h) => h.day), [finished]);
   const loggedSources = useMemo(() => new Set((data?.usage || []).map((u) => u.sourceId).filter(Boolean)), [data?.usage]);
   const short = useMemo(() => new Map((data?.shortfalls || []).map((s) => [s.planId, s])), [data?.shortfalls]);
@@ -56,7 +58,7 @@ export default function CalendarScreen() {
   const cells = monthCells(month);
   const dayPlans = plansByDay[selected] || [];
   const dayDone = doneByDay[selected] || [];
-  const upcoming = (data?.plans || []).filter((p) => p.status === 'planned' && p.date >= today()).sort((a, b) => a.date.localeCompare(b.date));
+  const upcoming = (data?.plans || []).filter((p) => p.status === 'planned' && p.date >= today()).sort(byStart);
   const overdue = (data?.plans || []).filter((p) => p.status === 'planned' && p.date < today());
   const spoolOf = (id: string | null) => (id ? data?.spools.find((s) => s.id === id) : undefined);
   const printerName = (id: string | null) => (id ? printers?.find((p) => p.id === id)?.name : undefined);
@@ -72,6 +74,8 @@ export default function CalendarScreen() {
         title="Calendar"
         right={<Pill title="Plan" icon="plus" kind="soft" small onPress={() => router.push({ pathname: '/plan/[id]', params: { id: 'new', date: selected } })} />}
       />
+
+      {api.extras ? <PlanProject /> : null}
 
       {overdue.length ? (
         <Card style={{ borderWidth: 1, borderColor: t.warn }}>
@@ -178,12 +182,66 @@ export default function CalendarScreen() {
   );
 }
 
+// Planned prints in order of day, then start time.
+const byStart = (a: Plan, b: Plan) => a.date.localeCompare(b.date) || (a.start || '').localeCompare(b.start || '');
+
+// "Plan a project": pick a project (or start one) and open its schedule.
+function PlanProject() {
+  const t = useTheme();
+  const { api } = useSettings();
+  const [open, setOpen] = useState(false);
+  const [projects, setProjects] = useState<Project[] | null>(null);
+  const [making, setMaking] = useState(false);
+  const toggle = async () => {
+    const next = !open;
+    setOpen(next);
+    if (next && api) { try { setProjects((await api.projects()).filter((p) => p.status !== 'done')); } catch { setProjects([]); } }
+  };
+  const go = (p: Project) => { setOpen(false); router.push({ pathname: '/schedule/[id]', params: { id: p.id, name: p.name } }); };
+  const fresh = async () => {
+    if (!api) return;
+    setMaking(true);
+    try {
+      const n = new Date().toLocaleDateString([], { month: 'short', day: 'numeric' });
+      go(await api.createProject({ name: `Project ${n}`, status: 'active' }));
+    } catch (e: any) { notify('Could not create project', e.message); } finally { setMaking(false); }
+  };
+  return (
+    <View style={{ gap: 8 }}>
+      <SettingsRow icon="schedule" color={SETTING_COLORS.queue} title="Plan a project" subtitle="Add its STL or 3MF files and get a suggested schedule" onPress={toggle}
+        right={<Icon name={open ? 'close' : 'chevron'} size={14} color={t.muted} />} />
+      {open ? (
+        <FadeIn>
+          <Card>
+            <Label>Which project?</Label>
+            {!projects ? <Text style={{ color: t.muted, fontSize: 14 }}>Loading…</Text> : null}
+            {projects?.map((p) => (
+              <PressScale key={p.id} onPress={() => go(p)}>
+                <View style={styles.item}>
+                  <View style={[styles.badge, { backgroundColor: SETTING_COLORS.projects, width: 30, height: 30, borderRadius: 9 }]}><Icon name="folder" size={14} color="#fff" /></View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ color: t.text, fontSize: 15, fontWeight: '500' }} numberOfLines={1}>{p.name}</Text>
+                    <Text style={{ color: t.muted, fontSize: 12 }}>{p.models.length} {p.models.length === 1 ? 'model' : 'models'}</Text>
+                  </View>
+                  <Icon name="chevron" size={14} color={t.muted} />
+                </View>
+              </PressScale>
+            ))}
+            <Pill title="New project" icon="plus" kind="soft" small busy={making} onPress={fresh} />
+          </Card>
+        </FadeIn>
+      ) : null}
+    </View>
+  );
+}
+
 function PlanRow({ p, spool, printer, short, showDate, onDone }: {
   p: Plan; spool?: { color: string; material: string; colorName: string }; printer?: string; short?: number; showDate?: boolean; onDone?: () => void;
 }) {
   const t = useTheme();
   const sub = [
     showDate ? new Date(p.date + 'T12:00:00').toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) : null,
+    p.start ? new Date(p.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null,
     printer,
     p.grams ? grams(p.grams) : null,
     p.hours ? `${p.hours} h` : null,

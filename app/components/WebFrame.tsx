@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
 import { ActivityIndicator, StyleProp, View, ViewStyle } from 'react-native';
-import { WebView } from 'react-native-webview';
+import { WebView, type WebViewMessageEvent } from 'react-native-webview';
 
 import type { WebSource } from '@/lib/api';
 
 // Shows a bridge page (camera or 3D viewer), or inline HTML in local mode.
 // `message` is delivered to the page as a window "message" event whenever it changes.
-export function WebFrame({ source, style, interactive = true, message }: {
+export function WebFrame({ source, style, interactive = true, message, onMessage }: {
   source: WebSource | null; style?: StyleProp<ViewStyle>; interactive?: boolean; message?: object;
+  onMessage?: (data: any) => void;
 }) {
   const ref = useRef<any>(null);
   const json = message ? JSON.stringify(message) : null;
@@ -40,6 +41,7 @@ export function WebFrame({ source, style, interactive = true, message }: {
       mediaPlaybackRequiresUserAction={false}
       pointerEvents={interactive ? 'auto' : 'none'}
       setSupportMultipleWindows={false}
+      onMessage={(e: WebViewMessageEvent): void => { try { onMessage?.(JSON.parse(e.nativeEvent.data)); } catch { /* not ours */ } }}
     />
   );
 }
