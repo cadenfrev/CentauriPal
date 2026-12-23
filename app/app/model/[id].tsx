@@ -126,6 +126,8 @@ export default function ModelScreen() {
           )}
         </Card>
 
+        {model?.source?.format === '3mf' ? <ThreeMfNote source={model.source} /> : null}
+
         {!s ? (
           <Card><Skeleton w="40%" h={14} /><Skeleton w="70%" h={36} /><Skeleton w="100%" h={34} r={17} /></Card>
         ) : (
@@ -194,6 +196,22 @@ export default function ModelScreen() {
         )}
       </ScrollView>
     </KeyboardAvoidingView>
+  );
+}
+
+function ThreeMfNote({ source }: { source: NonNullable<Model['source']> }) {
+  const t = useTheme();
+  const r = source.ready;
+  const lines = [
+    source.objects > 1 ? `All ${source.objects} objects, placed where the project had them.` : 'The object, placed where the project had it.',
+    source.plates > 1 ? `This project has ${source.plates} plates. Spoolink shows and slices plate 1.` : null,
+    r ? `Plate ${r.plates > 1 ? '1' : ''} was already sliced${r.printerModel ? ` for a ${r.printerModel}` : ''}. Print it as it is below, with its own settings${r.filaments.length > 1 ? ' and colours' : ''}.`.replace('Plate  was', 'It was') : 'Not sliced yet. Slice it below with Spoolink\'s settings.',
+  ].filter(Boolean) as string[];
+  return (
+    <Card>
+      <Label>3MF project</Label>
+      {lines.map((l) => <Text key={l} style={{ color: t.text, fontSize: 14, lineHeight: 20 }}>{l}</Text>)}
+    </Card>
   );
 }
 

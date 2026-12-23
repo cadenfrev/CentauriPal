@@ -56,7 +56,16 @@ export type Model = {
   dims: { x: number; y: number; z: number } | null;
   settings: ModelSettings;
   uploadedAt: string;
+  // Set for 3MF projects. `ready` is a plate already sliced in Bambu
+  // Studio, OrcaSlicer or ElegooSlicer, kept so it prints as it is.
+  source?: {
+    format: '3mf';
+    objects: number;
+    plates: number;
+    ready: { printerModel: string | null; brand: Brand | null; plates: number; filaments: SliceFilament[]; sliceId?: string } | null;
+  };
 };
+export type SliceFilament = { id: number; type: string; color: string };
 export type PrintLog = { filename: string; state: string; progress: number | null; at: string; printerName?: string | null };
 export type ProjectLink = {
   id: string;
@@ -155,7 +164,11 @@ export type SliceJob = {
   printerId: string;
   printerName: string;
   brand: Brand;
-  settings: ModelSettings;
+  // null for a plate sliced in another slicer (presliced)
+  settings: ModelSettings | null;
+  presliced?: boolean;
+  printerModel?: string | null;
+  filaments?: SliceFilament[];
   fileName: string;
   state: 'queued' | 'slicing' | 'done' | 'failed';
   progress: number;

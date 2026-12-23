@@ -42,7 +42,7 @@ export default function ProjectsScreen() {
   if (!api) {
     return (
       <View style={{ flex: 1, backgroundColor: t.background, paddingHorizontal: 16 }}>
-        <ScreenHeader eyebrow="Keep STL files, notes and prints together" title="Projects" />
+        <ScreenHeader eyebrow="Keep models, notes and prints together" title="Projects" />
         <Empty title="Not connected" body="Connect to your bridge in Settings to see your projects." />
       </View>
     );
@@ -76,7 +76,7 @@ export default function ProjectsScreen() {
       ListHeaderComponent={
         <View style={{ gap: 14, marginBottom: 12 }}>
           <ScreenHeader
-            eyebrow="Keep STL files, notes and prints together"
+            eyebrow="Keep models, notes and prints together"
             title="Projects"
             right={!adding ? <Pill title="New" icon="plus" onPress={() => setAdding(true)} /> : null}
           />
@@ -103,7 +103,7 @@ export default function ProjectsScreen() {
         projects ? (
           <Empty
             title={filter === 'later' ? 'Nothing saved for later' : filter === 'done' ? 'No finished projects yet' : 'No active projects'}
-            body={filter === 'later' ? 'Move a project here when you want to come back to it.' : 'Create a project to keep its STL files, notes and prints together.'}
+            body={filter === 'later' ? 'Move a project here when you want to come back to it.' : 'Create a project to keep its models, notes and prints together.'}
           />
         ) : (
           <View style={{ gap: 10 }}>

@@ -115,7 +115,7 @@ export class ProjectStore {
   remove(id) {
     const p = this.get(id);
     if (!p) return false;
-    for (const m of p.models) for (const f of [this.modelPath(m.id), this.originalPath(m.id), this.paintPath(m.id)]) fs.rmSync(f, { force: true });
+    for (const m of p.models) for (const f of [this.modelPath(m.id), this.originalPath(m.id), this.paintPath(m.id), this.sourcePath(m.id)]) fs.rmSync(f, { force: true });
     this.projects = this.projects.filter((x) => x.id !== id);
     this.save();
     return true;
@@ -168,6 +168,15 @@ export class ProjectStore {
   // The file as first uploaded, kept when the model is edited (rotated,
   // cut, stretched) so it can be put back.
   originalPath(modelId) { return this.modelPath(modelId).replace(/\.stl$/, '.orig.stl'); }
+  // A 3MF as uploaded, kept when it carries a sliced plate.
+  sourcePath(modelId) { return this.modelPath(modelId).replace(/\.stl$/, '.src.3mf'); }
+  setModelSource(modelId, source) {
+    const found = this.findModel(modelId);
+    if (!found) return null;
+    found.model.source = source;
+    this.save();
+    return found.model;
+  }
   // Support painting: one byte per triangle (0 none, 1 enforce, 2 block).
   paintPath(modelId) { return this.modelPath(modelId).replace(/\.stl$/, '.paint'); }
 
@@ -253,7 +262,7 @@ export class ProjectStore {
     const before = p.models.length;
     p.models = p.models.filter((m) => m.id !== modelId);
     if (p.models.length === before) return false;
-    for (const f of [this.modelPath(modelId), this.originalPath(modelId), this.paintPath(modelId)]) fs.rmSync(f, { force: true });
+    for (const f of [this.modelPath(modelId), this.originalPath(modelId), this.paintPath(modelId), this.sourcePath(modelId)]) fs.rmSync(f, { force: true });
     p.updatedAt = new Date().toISOString();
     this.save();
     return true;

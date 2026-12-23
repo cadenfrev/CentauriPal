@@ -315,7 +315,7 @@ function run(bin, args, { timeoutMs = 10 * 60_000, onLine } = {}) {
 }
 
 function safeName(name) {
-  const base = String(name || 'model').replace(/\.(stl|3mf|obj)$/i, '').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '_');
+  const base = String(name || 'model').replace(/(\.gcode)?\.(stl|3mf|obj)$/i, '').replace(/[^\w.\- ]+/g, '').trim().replace(/\s+/g, '_');
   return (base || 'model').slice(0, 60);
 }
 
@@ -481,6 +481,31 @@ export class Slicer {
       fs.rmSync(work, { recursive: true, force: true });
       this.save();
     }
+  }
+
+  // A plate that was already sliced in Bambu Studio, OrcaSlicer or
+  // ElegooSlicer (from a 3MF). It is printed as it is.
+  addReady({ text, sourceFile, platePath, filaments = [], modelId, modelName, projectId, brand, printer, printerModel = null }) {
+    if (!brand) throw new Error('could not tell which printer it was sliced for');
+    const job = {
+      id: crypto.randomBytes(6).toString('hex'),
+      projectId, modelId, modelName,
+      printerId: printer?.id || null, printerName: printer?.name || printerModel || (brand === 'bambu' ? 'Bambu Lab' : 'Elegoo'), brand,
+      settings: null, presliced: true, printerModel,
+      plate: platePath || 'Metadata/plate_1.gcode',
+      filaments,
+      output: brand === 'bambu' ? '3mf' : 'gcode',
+      fileName: `${safeName(modelName)}.gcode`,
+      state: 'done', progress: 1, message: 'Ready to print',
+      createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+      summary: summarizeGcode(text), error: null, profiles: null,
+    };
+    fs.writeFileSync(this.gcodePath(job), text);
+    if (job.output === '3mf') fs.copyFileSync(sourceFile, this.outputPath(job));
+    fs.writeFileSync(this.previewPath(job), JSON.stringify(previewFromGcode(text, 150000)));
+    this.jobs.push(job);
+    this.save();
+    return job;
   }
 
   remove(id) {

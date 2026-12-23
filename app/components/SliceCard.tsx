@@ -10,7 +10,7 @@ import { Card, Icon, Label, ProgressBar } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
 import { BRAND_LABEL, SliceJob, SlicerInfo } from '@/lib/api';
 import { confirm, notify } from '@/lib/confirm';
-import { duration } from '@/lib/format';
+import { duration, sameMachine } from '@/lib/format';
 import { usePrinters } from '@/lib/printers';
 import { useSettings } from '@/lib/settings';
 
@@ -81,7 +81,8 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
   }
 
   const printer = printers?.find((p) => p.id === printerId) || null;
-  const stale = job && printer && job.printerId !== printer.id;
+  // A plate sliced in another slicer suits any printer of the same model.
+  const stale = job && printer && (job.presliced ? !(printer.brand === job.brand && sameMachine(printer, job.printerModel)) : job.printerId !== printer.id);
   const slicing = job && (job.state === 'queued' || job.state === 'slicing');
   const sending = job?.print && ['uploading', 'starting'].includes(job.print.state);
   const pState = printer ? statuses[printer.id]?.state || printer.status?.state : null;
@@ -164,7 +165,27 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
                 <Stat label="Filament" value={s ? `${s.grams} g` : '–'} />
                 <Stat label="Layers" value={s?.layers ? String(s.layers) : '–'} />
               </View>
-              {job.profiles ? (
+              {job.presliced ? (
+                <View style={{ gap: 6 }}>
+                  <Text style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>
+                    Sliced in the 3MF project{job.printerModel ? ` for a ${job.printerModel}` : ''}. It prints exactly as it was saved, with its own settings.
+                  </Text>
+                  {job.filaments && job.filaments.length ? (
+                    <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                      {job.filaments.map((f) => (
+                        <View key={f.id} style={[styles.fil, { borderColor: t.border }]}>
+                          <View style={{ width: 12, height: 12, borderRadius: 6, backgroundColor: /^#[0-9a-f]{6}/i.test(f.color) ? f.color.slice(0, 7) : t.muted }} />
+                          <Text style={{ color: t.text, fontSize: 12 }}>{job.brand === 'bambu' && job.filaments!.length > 1 ? `Slot ${f.id} · ` : ''}{f.type || 'Filament'}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  ) : null}
+                  {job.brand === 'bambu' && job.filaments && job.filaments.length > 1 ? (
+                    <Text style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>Uses the AMS. Filament 1 comes from slot 1, filament 2 from slot 2, and so on, so load the colours in that order.</Text>
+                  ) : null}
+                </View>
+              ) : null}
+              {job.profiles && job.settings ? (
                 <Text style={{ color: t.muted, fontSize: 12, lineHeight: 17 }}>
                   {job.profiles.filament}{job.profiles.exactFilament ? '' : ' (closest match)'} · {job.settings.layerHeight} mm layers · {job.settings.infillPct}% infill{job.settings.scalePct !== 100 ? ` · ${job.settings.scalePct}%` : ''}{job.settings.copies > 1 ? ` · ${job.settings.copies} copies` : ''}
                 </Text>
@@ -225,6 +246,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 const styles = StyleSheet.create({
+  fil: { flexDirection: 'row', alignItems: 'center', gap: 6, borderWidth: StyleSheet.hairlineWidth, borderRadius: 999, paddingHorizontal: 9, paddingVertical: 4 },
   rowBetween: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   center: { alignItems: 'center', justifyContent: 'center' },
   previewBox: { borderRadius: 16, overflow: 'hidden', borderWidth: StyleSheet.hairlineWidth },

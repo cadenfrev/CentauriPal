@@ -73,8 +73,11 @@ export default function ProjectScreen() {
       copyToCacheDirectory: true,
     });
     if (res.canceled) return;
-    const files = res.assets.filter((a) => /\.stl$/i.test(a.name));
-    if (!files.length) return notify('Not an STL file', 'Pick a file that ends in .stl.');
+    const files = res.assets.filter((a) => /\.(stl|3mf)$/i.test(a.name));
+    if (!files.length) return notify('Not a model file', 'Pick a file that ends in .stl or .3mf.');
+    if (api.kind === 'local' && files.some((f) => /\.3mf$/i.test(f.name))) {
+      return notify('3MF needs your computer', 'Opening 3MF projects runs in Spoolink on your computer. Connect through it in Settings, or pick an STL file.');
+    }
     setUpload(0);
     try {
       for (let i = 0; i < files.length; i++) {
@@ -104,7 +107,7 @@ export default function ProjectScreen() {
   };
 
   const removeProject = async () => {
-    if (!(await confirm('Delete project?', `"${project.name}" and its STL files will be deleted for good.`, 'Delete project', true))) return;
+    if (!(await confirm('Delete project?', `"${project.name}" and its model files will be deleted for good.`, 'Delete project', true))) return;
     try {
       await api.deleteProject(project.id);
       router.back();
@@ -173,10 +176,10 @@ export default function ProjectScreen() {
 
         <Card>
           <View style={styles.row}>
-            <Label style={{ flex: 1 }}>STL models</Label>
+            <Label style={{ flex: 1 }}>Models</Label>
           </View>
           {project.models.length === 0 ? (
-            <Body style={{ color: t.muted }}>No models yet. Upload STL files to preview them in 3D.</Body>
+            <Body style={{ color: t.muted }}>No models yet. Upload STL files or 3MF projects to preview them in 3D and print them.</Body>
           ) : (
             project.models.map((m) => (
               <View key={m.id} style={[styles.modelRow, { borderColor: t.border }]}>
@@ -201,7 +204,7 @@ export default function ProjectScreen() {
               </View>
             ))
           )}
-          <ProgressButton title="Upload STL" progress={upload} onPress={pickAndUpload} doneTitle="Uploaded" />
+          <ProgressButton title="Upload STL or 3MF" progress={upload} onPress={pickAndUpload} doneTitle="Uploaded" />
         </Card>
 
         <Card>
@@ -309,6 +312,10 @@ function modelSummary(m: Model) {
   const st = m.settings;
   if (!st) return bytes(m.size);
   const parts = [`${st.scalePct}%`, st.material, `${st.layerHeight.toFixed(2)} mm`];
+  const src = m.source;
+  if (src?.format === '3mf') {
+    parts.unshift(src.ready ? `3MF, sliced for ${src.ready.printerModel || 'printing'}` : `3MF${src.objects > 1 ? `, ${src.objects} objects` : ''}`);
+  }
   if (m.dims) {
     const k = st.scalePct / 100;
     parts.push(`${Math.round(m.dims.x * k)}×${Math.round(m.dims.y * k)}×${Math.round(m.dims.z * k)} mm`);

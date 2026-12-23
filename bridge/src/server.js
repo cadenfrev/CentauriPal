@@ -9,7 +9,8 @@ import { WebSocketServer } from 'ws';
 import { config } from './config.js';
 import { discover } from './sdcp.js';
 import { DEFAULT_SETTINGS, ProjectStore } from './store.js';
-import { stlBounds } from './stl.js';
+import { stlBounds, writeTrianglesStl } from './stl.js';
+import { readThreeMf, gcodePrinter, sameMachine } from './threemfRead.js';
 import { License } from './license.js';
 import { PrinterRegistry, publicPrinter, discoverAll, BRANDS } from './printers.js';
 import { fetchPreview } from './links.js';
@@ -393,7 +394,10 @@ async function printSlice(job, { printerId, useAms } = {}) {
   if (job.print && ['uploading', 'starting'].includes(job.print.state)) throw Object.assign(new Error('Already sending this file'), { status: 409 });
   const printer = registry.get(printerId || job.printerId);
   if (!printer) throw Object.assign(new Error('That printer was removed'), { status: 404 });
-  if (printer.brand !== job.brand) throw Object.assign(new Error(`This file was sliced for a ${job.brand === 'bambu' ? 'Bambu Lab' : 'Elegoo'} printer. Slice it again for ${printer.name}.`), { status: 400 });
+  if (printer.brand !== job.brand) throw Object.assign(new Error(`This file was sliced for ${job.presliced && job.printerModel ? `a ${job.printerModel}` : `a ${job.brand === 'bambu' ? 'Bambu Lab' : 'Elegoo'} printer`}. Slice it again for ${printer.name}.`), { status: 400 });
+  if (job.presliced && !sameMachine(publicPrinter(printer), job.printerModel)) {
+    throw Object.assign(new Error(`This file was sliced for a ${job.printerModel}. Slice it again in Spoolink for ${printer.name}.`), { status: 400 });
+  }
   const driver = registry.driver(printer.id);
   if (!driver?.connected) throw Object.assign(new Error(`${printer.name} is offline`), { status: 503 });
   const st = registry.status(printer.id).state;
@@ -404,7 +408,8 @@ async function printSlice(job, { printerId, useAms } = {}) {
   slicer.save();
   const remote = job.output === '3mf' ? job.fileName.replace(/\.gcode$/, '.gcode.3mf') : job.fileName;
   driver.sendAndPrint(slicer.outputPath(job), remote, {
-    useAms,
+    useAms: useAms ?? (job.filaments?.length > 1 ? true : undefined),
+    ...(job.presliced ? { plate: job.plate, filaments: Math.max(1, ...(job.filaments || []).map((f) => f.id)) } : {}),
     onProgress: (f) => { job.print.progress = Math.round(f * 100) / 100; },
     onStage: (s) => { job.print.state = s; },
   }).then(() => {
@@ -435,7 +440,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '2.3.0',
+    version: '2.4.0',
   };
 }
 
@@ -526,9 +531,10 @@ function uploadModel(req, res, project, importedFrom = null) {
   let tooBig = false;
   bb.on('file', (_field, stream, info) => {
     const name = path.basename(info.filename || 'model.stl');
-    if (!/\.stl$/i.test(name)) { stream.resume(); return; }
+    if (!/\.(stl|3mf)$/i.test(name)) { stream.resume(); return; }
     const id = crypto.randomUUID();
-    const dest = store.modelPath(id);
+    const is3mf = /\.3mf$/i.test(name);
+    const dest = is3mf ? store.sourcePath(id) : store.modelPath(id);
     let size = 0;
     jobs.push(new Promise((resolve, reject) => {
       const out = fs.createWriteStream(dest);
@@ -537,6 +543,12 @@ function uploadModel(req, res, project, importedFrom = null) {
       stream.pipe(out);
       out.on('finish', () => {
         if (tooBig) { fs.rmSync(dest, { force: true }); return resolve(null); }
+        if (is3mf) {
+          try { return resolve(addThreeMf(project, { id, name, size, importedFrom })); } catch (e) {
+            fs.rmSync(dest, { force: true });
+            return reject(Object.assign(new Error(`${name}: ${e.message}`), { status: e.status || 400 }));
+          }
+        }
         let dims = null;
         try { dims = stlBounds(dest); } catch {}
         resolve(store.addModel(project.id, { id, name, size, dims, importedFrom }));
@@ -547,13 +559,45 @@ function uploadModel(req, res, project, importedFrom = null) {
   bb.on('close', async () => {
     try {
       const models = (await Promise.all(jobs)).filter(Boolean);
-      if (tooBig) return send(res, 413, { error: `STL files must be under ${config.maxUploadMb} MB` });
-      if (!models.length) return send(res, 400, { error: 'No .stl file found in the upload' });
+      if (tooBig) return send(res, 413, { error: `Model files must be under ${config.maxUploadMb} MB` });
+      if (!models.length) return send(res, 400, { error: 'No .stl or .3mf file found in the upload' });
       send(res, 201, { models, project: store.get(project.id) });
-    } catch (e) { send(res, 500, { error: e.message }); }
+    } catch (e) { send(res, e.status || 500, { error: e.message }); }
   });
   bb.on('error', (e) => send(res, 400, { error: e.message }));
   req.pipe(bb);
+}
+
+// A 3MF project: the objects on its first plate become the model (as an
+// STL, for the preview, tools and slicer). If it was already sliced, its
+// print file is kept too, ready to print as it is.
+function addThreeMf(project, { id, name, size, importedFrom }) {
+  const info = readThreeMf(fs.readFileSync(store.sourcePath(id)));
+  writeTrianglesStl(store.modelPath(id), info.triangles);
+  let dims = null;
+  try { dims = stlBounds(store.modelPath(id)); } catch {}
+  let ready = null;
+  if (info.gcode) {
+    const text = info.gcode.toString('utf8');
+    const { model: printerModel, brand } = gcodePrinter(text);
+    ready = { printerModel: printerModel || null, brand, plates: info.slicedPlates, filaments: info.filaments };
+    try {
+      const job = slicer.addReady({ text, sourceFile: store.sourcePath(id), platePath: info.platePath, filaments: info.filaments, modelId: id, modelName: name, projectId: project.id, brand, printer: registry.list.find((p) => p.brand === brand && sameMachine(publicPrinter(p), printerModel)) || null, printerModel });
+      ready.sliceId = job.id;
+    } catch (e) { log.warn?.(`[3mf] could not keep the sliced plate: ${e.message}`); ready = null; }
+  }
+  if (!ready) fs.rmSync(store.sourcePath(id), { force: true });
+  const m = store.addModel(project.id, { id, name, size, dims, importedFrom });
+  store.setModelSource(id, { format: '3mf', objects: info.objects, plates: info.plates, ready });
+  // Start Spoolink's own settings from the project's first filament.
+  const f = info.filaments[0];
+  if (f) {
+    const patch = {};
+    if (/^#[0-9a-f]{6}/i.test(f.color)) patch.color = f.color.slice(0, 7);
+    if (['PLA', 'PETG', 'ABS', 'ASA', 'TPU'].includes(String(f.type).toUpperCase())) patch.material = String(f.type).toUpperCase();
+    try { store.updateModel(project.id, id, { settings: patch }); } catch { /* keep defaults */ }
+  }
+  return store.findModel(id)?.model || m;
 }
 
 // ---------------------------------------------------------------- server
@@ -563,7 +607,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.3.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.4.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.

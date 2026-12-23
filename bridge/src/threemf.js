@@ -22,7 +22,7 @@ function crc32(buf) {
 }
 
 // Minimal zip writer (deflate) for the few files a 3MF needs.
-function zip(files) {
+export function zip(files) {
   const locals = [], centrals = [];
   let offset = 0;
   for (const { name, data } of files) {

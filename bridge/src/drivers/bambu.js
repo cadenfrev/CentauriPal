@@ -292,23 +292,24 @@ export class BambuDriver extends EventEmitter {
 
   // Upload a sliced .gcode.3mf to the SD card over FTPS and start it.
   // Needs LAN Only mode with Developer mode on (or Bambu Studio's LAN printing).
-  async sendAndPrint(file, remoteName, { onProgress, onStage, useAms = false } = {}) {
+  async sendAndPrint(file, remoteName, { onProgress, onStage, useAms = false, plate = 'Metadata/plate_1.gcode', filaments = 1 } = {}) {
     if (!this.connected) throw Object.assign(new Error('Printer is offline'), { status: 503 });
     if (!['idle', 'complete', 'stopped', 'error'].includes(this.status().state) || this.report.gcode_state === 'PREPARE') {
       throw Object.assign(new Error('The printer is busy. Wait until the current job is finished and the bed is clear.'), { status: 409 });
     }
     const name = remoteName.endsWith('.gcode.3mf') ? remoteName : remoteName.replace(/\.gcode$/i, '') + '.gcode.3mf';
     onStage?.('uploading');
-    await uploadBambu({ ip: this.cfg.ip, accessCode: this.cfg.accessCode, port: this.cfg.ftpPort || 990, file, remoteName: name, onProgress });
+    await (this.uploadFile || uploadBambu)({ ip: this.cfg.ip, accessCode: this.cfg.accessCode, port: this.cfg.ftpPort || 990, file, remoteName: name, onProgress });
     onStage?.('starting');
     await this.publish({
       print: {
-        sequence_id: '0', command: 'project_file', param: 'Metadata/plate_1.gcode',
+        sequence_id: '0', command: 'project_file', param: plate,
         url: `file:///sdcard/${name}`, file: name, md5: '',
         subtask_name: name.replace(/\.gcode\.3mf$/, ''),
         project_id: '0', profile_id: '0', task_id: '0', subtask_id: '0',
         bed_type: 'auto', bed_leveling: true, flow_cali: false, vibration_cali: false, layer_inspect: false, timelapse: false,
-        use_ams: !!useAms, ams_mapping: useAms ? [0] : [],
+        // Filament 1 from AMS slot 1, filament 2 from slot 2, and so on.
+        use_ams: !!useAms, ams_mapping: useAms ? Array.from({ length: Math.max(1, Math.min(16, filaments)) }, (_, i) => i) : [],
       },
     });
     setTimeout(() => this.pushAll(), 1500);

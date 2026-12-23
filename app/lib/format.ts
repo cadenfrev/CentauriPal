@@ -40,3 +40,12 @@ export function cleanFilename(name: string | null | undefined): string {
   if (!name) return 'No file';
   return name.replace(/^.*\//, '').replace(/\.(gcode|goo|3mf)$/i, '');
 }
+
+// Whether a plate sliced for `printerModel` suits this printer
+// (A1 and A1 mini, or A1 and P1S, are different machines).
+export function sameMachine(printer: { brand: string; model?: string | null }, printerModel?: string | null) {
+  const norm = (v?: string | null) => String(v || '').toLowerCase().replace(/bambu\s*lab|elegoo|\(.*?\)|nozzle|[\d.]+\s*mm/g, '').replace(/\s+/g, ' ').trim();
+  const want = norm(printerModel);
+  const have = norm(printer.model || (printer.brand === 'elegoo' ? 'Centauri Carbon' : ''));
+  return !want || !have || want === have;
+}

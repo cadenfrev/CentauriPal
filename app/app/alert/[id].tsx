@@ -24,7 +24,7 @@ export default function AlertScreen() {
     extras.alerts().then((d) => setE(d.events.find((x) => x.id === id) || null)).catch(() => setE(null));
   }, [extras, id]);
   useEffect(() => {
-    if (extras && e?.sliceId) extras.slice(e.sliceId).then((j) => setColor(j.settings.color)).catch(() => {});
+    if (extras && e?.sliceId) extras.slice(e.sliceId).then((j) => setColor(j.settings?.color || j.filaments?.[0]?.color?.slice(0, 7) || null)).catch(() => {});
   }, [extras, e?.sliceId]);
 
   if (!extras || e === null) return <View style={{ flex: 1, backgroundColor: t.background }}><Empty title="Alert not found" body="It may have been cleared." /></View>;
