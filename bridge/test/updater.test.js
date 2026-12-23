@@ -4,18 +4,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { Updater, newer, verifyManifest, busyReason, updateScript } from '../src/updater.js';
+import { Updater, newer, verifyAttestation, busyReason, updateScript, BUILDER } from '../src/updater.js';
 
-// A throwaway key made for these tests, not the real update key.
-const KEY = JSON.parse(fs.readFileSync(new URL('./fixtures/test-update-key.json', import.meta.url), 'utf8'));
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+const statement = (digest, predicateType = 'https://slsa.dev/provenance/v1') => ({
+  dsseEnvelope: { payloadType: 'application/vnd.in-toto+json', payload: Buffer.from(JSON.stringify({ _type: 'https://in-toto.io/Statement/v1', subject: [{ name: 'Spoolink-Setup-9.0.0.exe', digest: { sha256: digest } }], predicateType, predicate: {} })).toString('base64'), signatures: [] },
+});
 
-function fakeGithub({ version = '9.0.0', exe = Buffer.from('installer bytes'), sign = KEY.private, tamper = false } = {}) {
-  const manifest = Buffer.from(JSON.stringify({ version, file: `Spoolink-Setup-${version}.exe`, size: exe.length, sha256: crypto.createHash('sha256').update(exe).digest('hex') }));
-  const sig = crypto.sign(null, manifest, crypto.createPrivateKey(sign)).toString('base64');
-  const files = { 'latest.json': manifest, 'latest.json.sig': Buffer.from(sig), [`Spoolink-Setup-${version}.exe`]: tamper ? Buffer.from('evil') : exe };
+// Stands in for sigstore's verify: records the policy it was asked for.
+function fakeSigstore({ fail = false } = {}) {
+  const calls = [];
+  const fn = async (bundle, opts) => { calls.push(opts); if (fail) throw new Error('certificate identity error'); };
+  fn.calls = calls;
+  return fn;
+}
+
+function fakeGithub({ version = '9.0.0', exe = Buffer.from('installer bytes'), bundleFor = null, noBundle = false } = {}) {
+  const file = `Spoolink-Setup-${version}.exe`;
+  const files = { [file]: exe };
+  if (!noBundle) files[`${file}.sigstore.json`] = Buffer.from(JSON.stringify(statement(bundleFor ?? sha(exe))));
   const releases = [
     { tag_name: 'build-30', assets: [] },
-    { tag_name: `windows-${version}`, draft: false, published_at: 'x', assets: Object.keys(files).map((name) => ({ name, browser_download_url: `https://dl/${name}` })) },
+    { tag_name: `windows-${version}`, draft: false, published_at: 'x', body: 'notes', assets: Object.keys(files).map((name) => ({ name, size: files[name].length, digest: name === file ? `sha256:${sha(exe)}` : undefined, browser_download_url: `https://dl/${name}` })) },
     { tag_name: 'windows-1.0.0', assets: [] },
   ];
   return async (url) => {
@@ -26,43 +36,47 @@ function fakeGithub({ version = '9.0.0', exe = Buffer.from('installer bytes'), s
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'upd-'));
 const quiet = { info() {}, warn() {} };
 
-test('version compare and signature check', () => {
+test('version compare', () => {
   assert.equal(newer('2.10.0', '2.9.9'), true);
   assert.equal(newer('2.6.0', '2.6.0'), false);
-  const m = Buffer.from('{"version":"1"}');
-  const sig = crypto.sign(null, m, crypto.createPrivateKey(KEY.private)).toString('base64');
-  assert.equal(verifyManifest(m, sig, KEY.public), true);
-  assert.equal(verifyManifest(Buffer.from('{"version":"2"}'), sig, KEY.public), false);
-  assert.equal(verifyManifest(m, sig), false); // the real key didn't sign it
 });
 
-test('an update signed by another key is refused', async () => {
-  const u = new Updater({ dataDir: tmp(), version: '2.6.0', log: quiet, fetchImpl: fakeGithub(), installDir: 'C:\\x', platform: 'win32' });
-  const r = await u.check();
-  assert.match(r.error, /signature/);
-  assert.equal(r.available, null);
+test('attestation must come from our release workflow and name this file', async () => {
+  const sv = fakeSigstore();
+  await verifyAttestation(statement('ab'.repeat(32)), 'ab'.repeat(32), { sigstoreVerify: sv });
+  assert.equal(sv.calls[0].certificateIdentityURI, 'https://github.com/cadenfrev/CentauriPal/.github/workflows/windows-installer.yml@refs/heads/main');
+  assert.equal(sv.calls[0].certificateIssuer, BUILDER.issuer);
+  await assert.rejects(verifyAttestation(statement('cd'.repeat(32)), 'ab'.repeat(32), { sigstoreVerify: sv }), /different file/);
+  await assert.rejects(verifyAttestation(statement('ab'.repeat(32), 'https://example.com/other'), 'ab'.repeat(32), { sigstoreVerify: sv }), /not a build provenance/);
+  await assert.rejects(verifyAttestation(statement('ab'.repeat(32)), 'ab'.repeat(32), { sigstoreVerify: fakeSigstore({ fail: true }) }), /identity/);
 });
 
-test('with the right key: available, downloads, and waits while busy', async () => {
-  const dir = tmp();
+test('finds, downloads and verifies an update; waits while a printer is busy', async () => {
   const exe = Buffer.from('installer bytes');
-  const u = new Updater({ dataDir: dir, version: '2.6.0', log: quiet, fetchImpl: fakeGithub({ exe }), installDir: 'C:\\x', platform: 'win32', publicKey: KEY.public, isBusy: () => 'Hudson\'s P1S is printing.' });
+  const u = new Updater({ dataDir: tmp(), version: '2.6.0', log: quiet, fetchImpl: fakeGithub({ exe }), installDir: 'C:\\x', platform: 'win32', sigstoreVerify: fakeSigstore(), isBusy: () => "Hudson's P1S is printing." });
   const r = await u.check();
   assert.equal(r.error, null);
   assert.equal(r.available.version, '9.0.0');
-  const file = await u.download();
-  assert.deepEqual(fs.readFileSync(file), exe);
-  const w = await u.install();
-  assert.equal(w.status, 'waiting');
+  assert.deepEqual(fs.readFileSync(await u.download()), exe);
+  assert.equal((await u.install()).status, 'waiting');
   await assert.rejects(u.install({ manual: true }), /printing/);
-
-  const bad = new Updater({ dataDir: tmp(), version: '2.6.0', log: quiet, fetchImpl: fakeGithub({ tamper: true }), installDir: 'C:\\x', platform: 'win32', publicKey: KEY.public });
-  await bad.check();
-  await assert.rejects(bad.download(), /changed or cut short/);
 });
 
-test('no update when already current, and only installed Windows copies update', async () => {
-  const u = new Updater({ dataDir: tmp(), version: '9.0.0', log: quiet, fetchImpl: fakeGithub(), publicKey: KEY.public, platform: 'linux' });
+test('refuses updates without a valid attestation', async () => {
+  const none = new Updater({ dataDir: tmp(), version: '2.6.0', log: quiet, fetchImpl: fakeGithub({ noBundle: true }), installDir: 'C:\\x', platform: 'win32', sigstoreVerify: fakeSigstore() });
+  assert.match((await none.check()).error, /no build attestation/);
+
+  const other = new Updater({ dataDir: tmp(), version: '2.6.0', log: quiet, fetchImpl: fakeGithub({ bundleFor: 'ee'.repeat(32) }), installDir: 'C:\\x', platform: 'win32', sigstoreVerify: fakeSigstore() });
+  await other.check();
+  await assert.rejects(other.download(), /couldn't be verified.*different file/);
+
+  const forged = new Updater({ dataDir: tmp(), version: '2.6.0', log: quiet, fetchImpl: fakeGithub(), installDir: 'C:\\x', platform: 'win32', sigstoreVerify: fakeSigstore({ fail: true }) });
+  await forged.check();
+  await assert.rejects(forged.download(), /couldn't be verified/);
+});
+
+test('no update when current, and only installed Windows copies update', async () => {
+  const u = new Updater({ dataDir: tmp(), version: '9.0.0', log: quiet, fetchImpl: fakeGithub(), platform: 'linux', sigstoreVerify: fakeSigstore() });
   const r = await u.check();
   assert.equal(r.available, null);
   assert.equal(r.canSelfUpdate, false);

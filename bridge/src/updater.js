@@ -1,11 +1,13 @@
 // Automatic updates for the Windows helper.
 //
-// New versions are published on GitHub as release "windows-<version>" with
-// three files: the installer, latest.json (version, file name, SHA-256,
-// size) and latest.json.sig, an Ed25519 signature of latest.json made in
-// GitHub Actions with a key only the project owner holds. The helper only
-// installs a file whose manifest is signed by that key and whose SHA-256
-// matches, so a changed or swapped download is refused.
+// New versions are published on GitHub as release "windows-<version>" by
+// this repository's own "Windows installer" workflow, which also attaches a
+// GitHub build attestation (Sigstore, keyless): Spoolink-Setup-<v>.exe and
+// Spoolink-Setup-<v>.exe.sigstore.json. Before installing, the helper checks
+// that the attestation is valid, was issued to that exact workflow on the
+// main branch of this repository, and names the installer's SHA-256. A file
+// uploaded by hand, built elsewhere or changed afterwards is refused. No
+// signing key is kept anywhere.
 //
 // It never installs while a printer is printing, a model is slicing or a
 // file is being sent. A small PowerShell script runs the installer quietly,
@@ -16,9 +18,10 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export const REPO = 'cadenfrev/CentauriPal';
-export const UPDATE_PUBLIC_KEY = `-----BEGIN PUBLIC KEY-----
-MCowBQYDK2VwAyEAV+ZbAa2xAgsfq8IF8zUbBSwx+SdXqwbT5f2Y/yvwVJ0=
------END PUBLIC KEY-----`;
+export const BUILDER = {
+  issuer: 'https://token.actions.githubusercontent.com',
+  identity: `https://github.com/${REPO}/.github/workflows/windows-installer.yml@refs/heads/main`,
+};
 
 const CHECK_EVERY = 6 * 3600e3;
 const TRY_INSTALL_EVERY = 10 * 60e3;
@@ -30,16 +33,29 @@ export function newer(a, b) {
   return false;
 }
 
-export function verifyManifest(manifestBuf, sigB64, publicKey = UPDATE_PUBLIC_KEY) {
-  try {
-    const sig = Buffer.from(String(sigB64).trim(), 'base64');
-    return sig.length === 64 && crypto.verify(null, manifestBuf, crypto.createPublicKey(publicKey), sig);
-  } catch { return false; }
+// Checks a Sigstore bundle from GitHub's attest-build-provenance: valid
+// signature and transparency log entry, issued to our release workflow,
+// and its statement names this exact file. Throws if anything is off.
+export async function verifyAttestation(bundle, sha256hex, { cachePath, sigstoreVerify } = {}) {
+  const verify = sigstoreVerify || (await import('sigstore')).verify;
+  await verify(bundle, {
+    certificateIssuer: BUILDER.issuer,
+    certificateIdentityURI: BUILDER.identity,
+    tufCachePath: cachePath,
+    timeout: 20000,
+  });
+  const env = bundle?.dsseEnvelope;
+  if (!env?.payload) throw new Error('The attestation has no statement');
+  const statement = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8'));
+  if (!/^https:\/\/slsa\.dev\/provenance\//.test(statement.predicateType || '')) throw new Error('The attestation is not a build provenance');
+  if (!(statement.subject || []).some((x) => x?.digest?.sha256 === sha256hex)) throw new Error('The attestation is for a different file');
+  return statement;
 }
 
 export class Updater {
-  constructor({ dataDir, version, log = console, fetchImpl = fetch, isBusy = () => null, installDir = null, platform = process.platform, publicKey = UPDATE_PUBLIC_KEY }) {
-    this.publicKey = publicKey;
+  constructor({ dataDir, version, log = console, fetchImpl = fetch, isBusy = () => null, installDir = null, platform = process.platform, sigstoreVerify = null }) {
+    this.sigstoreVerify = sigstoreVerify;
+    this.tufCache = path.join(dataDir, 'sigstore');
     this.dir = path.join(dataDir, 'updates');
     this.file = path.join(dataDir, 'update.json');
     this.version = version;
@@ -107,17 +123,13 @@ export class Updater {
         .filter((x) => x.v && !x.r.draft && newer(x.v, this.version))
         .sort((a, b) => (newer(a.v, b.v) ? -1 : 1))[0];
       if (!best) { this.state.available = null; if (this.state.status !== 'installing') this.state.status = 'idle'; this.state.error = null; this.save(); return this.info(); }
-      const asset = (n) => best.r.assets.find((a) => a.name === n);
-      const mf = asset('latest.json'), sig = asset('latest.json.sig');
-      if (!mf || !sig) throw new Error(`Version ${best.v} isn't signed, so it won't be installed automatically`);
-      const manifestBuf = await this.get(mf.browser_download_url, 'buf');
-      const sigText = (await this.get(sig.browser_download_url, 'buf')).toString('utf8');
-      if (!verifyManifest(manifestBuf, sigText, this.publicKey)) throw new Error(`The signature on version ${best.v} doesn't match, so it won't be installed`);
-      const manifest = JSON.parse(manifestBuf.toString('utf8'));
-      if (manifest.version !== best.v || !/^Spoolink-Setup-[\d.]+\.exe$/.test(manifest.file) || !/^[a-f0-9]{64}$/.test(manifest.sha256)) throw new Error('The update description is not valid');
-      const exe = asset(manifest.file);
+      const file = `Spoolink-Setup-${best.v}.exe`;
+      const exe = best.r.assets.find((a) => a.name === file);
+      const att = best.r.assets.find((a) => a.name === `${file}.sigstore.json`);
       if (!exe) throw new Error(`The installer for ${best.v} is missing`);
-      this.state.available = { version: best.v, file: manifest.file, sha256: manifest.sha256, size: manifest.size, url: exe.browser_download_url, notes: String(manifest.notes || '').slice(0, 2000), publishedAt: best.r.published_at };
+      if (!att) throw new Error(`Version ${best.v} has no build attestation, so it won't be installed automatically`);
+      const assetSha = String(exe.digest || '').replace(/^sha256:/, '');
+      this.state.available = { version: best.v, file, size: exe.size, sha256: /^[a-f0-9]{64}$/.test(assetSha) ? assetSha : null, url: exe.browser_download_url, attestationUrl: att.browser_download_url, notes: String(best.r.body || '').slice(0, 2000), publishedAt: best.r.published_at };
       this.state.error = null;
       if (!['ready', 'installing'].includes(this.state.status) || this.state.readyVersion !== best.v) this.state.status = 'available';
     } catch (e) {
@@ -133,12 +145,20 @@ export class Updater {
     if (!a) throw Object.assign(new Error('Spoolink is up to date'), { status: 409 });
     fs.mkdirSync(this.dir, { recursive: true });
     const dest = path.join(this.dir, a.file);
-    if (fs.existsSync(dest) && sha256(fs.readFileSync(dest)) === a.sha256) return dest;
+    if (fs.existsSync(dest) && this.state.verified === `${a.version}:${sha256(fs.readFileSync(dest))}`) return dest;
     this.state.status = 'downloading'; this.save();
     try {
       const buf = await this.get(a.url, 'buf');
-      if ((a.size && buf.length !== a.size) || sha256(buf) !== a.sha256) throw new Error('The download was changed or cut short, so it was thrown away');
+      const sum = sha256(buf);
+      if ((a.size && buf.length !== a.size) || (a.sha256 && sum !== a.sha256)) throw new Error('The download was changed or cut short, so it was thrown away');
+      const bundle = JSON.parse((await this.get(a.attestationUrl, 'buf')).toString('utf8'));
+      try {
+        await verifyAttestation(bundle, sum, { cachePath: this.tufCache, sigstoreVerify: this.sigstoreVerify });
+      } catch (e) {
+        throw new Error(`The update couldn't be verified as built by Spoolink's release workflow, so it wasn't installed (${e.message})`);
+      }
       fs.writeFileSync(dest, buf);
+      this.state.verified = `${a.version}:${sum}`;
       this.state.status = 'ready'; this.state.readyVersion = a.version; this.state.error = null;
       return dest;
     } catch (e) {

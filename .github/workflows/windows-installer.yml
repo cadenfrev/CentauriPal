@@ -10,6 +10,8 @@ on:
 
 permissions:
   contents: write
+  id-token: write      # keyless Sigstore signing for the attestation
+  attestations: write
 
 concurrency:
   group: windows-installer
@@ -35,12 +37,16 @@ jobs:
           VERSION=$(node -p "require('./bridge/package.json').version")
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
-      # Signs latest.json so installed copies can update themselves safely.
-      - name: Sign the update
-        env:
-          SPOOLINK_UPDATE_KEY: ${{ secrets.SPOOLINK_UPDATE_KEY }}
-          UPDATE_NOTES: ${{ github.event.head_commit.message }}
-        run: node bridge/windows/installer/sign-update.mjs "$PWD/dist" "$VERSION"
+      # GitHub build attestation (keyless, Sigstore). Installed copies check
+      # it before updating: it proves this workflow on main built the file.
+      - name: Attest the installer
+        id: attest
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/Spoolink-Setup-${{ env.VERSION }}.exe
+
+      - name: Keep the attestation next to the installer
+        run: cp "${{ steps.attest.outputs.bundle-path }}" "dist/Spoolink-Setup-${VERSION}.exe.sigstore.json"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -54,8 +60,7 @@ jobs:
         run: |
           TAG="windows-${VERSION}"
           EXE="dist/Spoolink-Setup-${VERSION}.exe"
-          FILES="$EXE"
-          if [ -f dist/latest.json.sig ]; then FILES="$EXE dist/latest.json dist/latest.json.sig"; fi
+          FILES="$EXE $EXE.sigstore.json"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" $FILES --clobber
           else
