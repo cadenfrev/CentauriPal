@@ -12,7 +12,7 @@ import { discover as discoverElegoo } from './sdcp.js';
 
 export const BRANDS = {
   elegoo: { label: 'Elegoo', models: ['Centauri Carbon'] },
-  bambu: { label: 'Bambu Lab', models: ['A1', 'A1 mini', 'P1S', 'P1P'] },
+  bambu: { label: 'Bambu Lab', models: ['A1', 'A1 mini', 'P1S', 'P1P', 'X1C', 'X1E', 'X1', 'H2D', 'H2S', 'P2S'] },
 };
 
 const clean = (s, max) => String(s ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, max);

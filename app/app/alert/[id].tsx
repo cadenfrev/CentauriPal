@@ -53,6 +53,7 @@ export default function AlertScreen() {
           <SliceAtLayer sliceId={e.sliceId} layer={e.layer} color={color || t.tint} />
         </Card>
       ) : null}
+      {e.kind !== 'done' ? <Pill title="Fix it: what to change next time" icon="layers" kind="soft" onPress={() => router.push({ pathname: '/fix', params: { alertId: e.id } })} /> : null}
       <Pill title="Open print watch" icon="eye" onPress={() => router.push({ pathname: '/watch/[id]', params: { id: e.printerId } })} />
     </ScrollView>
   );

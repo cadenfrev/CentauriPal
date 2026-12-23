@@ -13,6 +13,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { WORDMARK } from '@/constants/wordmark';
+import { fadeOutLaunchSound, playLaunchSound } from '@/lib/launchSound';
 
 // Spoolink's opening: on a carbon screen a nozzle prints the "L" layer by
 // layer, bottom to top. Then the nozzle lifts away, the L shrinks into the
@@ -79,6 +80,8 @@ export function OpeningAnimation({ onDone }: { onDone: () => void }) {
         fade.value = withDelay(700, withTiming(0, { duration: 250 }, (done) => { if (done) runOnJS(finish)(); }));
         return;
       }
+      // The sound starts at time 0; its notes are timed to the layers below.
+      playLaunchSound();
       p.value = withDelay(150, withTiming(N, { duration: 1100, easing: Easing.inOut(Easing.quad) }));
       q.value = withDelay(1350, withTiming(1, { duration: 550, easing: Easing.out(Easing.cubic) }));
       tag.value = withDelay(1700, withTiming(1, { duration: 400 }));
@@ -89,6 +92,7 @@ export function OpeningAnimation({ onDone }: { onDone: () => void }) {
   }, []);
 
   const skip = () => {
+    fadeOutLaunchSound();
     fade.value = withTiming(0, { duration: 200 }, (done) => { if (done) runOnJS(finish)(); });
   };
 

@@ -197,7 +197,7 @@ Section "Spoolink" SecMain
   nsExec::Exec 'curl.exe -s -f -m 2 http://localhost:${PORT}/api/health'
   Pop $0
   ${If} $0 != 0
-    MessageBox MB_ICONEXCLAMATION "Spoolink did not start. The details are in:$\r$\n$INSTDIR\bridge.log$\r$\n$\r$\nIf Windows asked whether Node.js may use the network, choose Allow, then open Spoolink from the Start menu."
+    MessageBox MB_ICONEXCLAMATION /SD IDOK "Spoolink did not start. The details are in:$\r$\n$INSTDIR\bridge.log$\r$\n$\r$\nIf Windows asked whether Node.js may use the network, choose Allow, then open Spoolink from the Start menu."
   ${Else}
     DetailPrint "Spoolink is running."
   ${EndIf}

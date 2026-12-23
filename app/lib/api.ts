@@ -73,6 +73,21 @@ export type FilamentCheck = {
   source?: 'spool' | 'ams';
   rows?: { filament: number; needG: number; haveG: number | null; slot?: number | null; name?: string; type?: string | null; color?: string | null }[];
 };
+export type FixSuggestion = { id: string; title: string; why: string; patch: object | null };
+export type FixInfo = { problems: { id: string; label: string }[]; problem: string | null; suggestions: FixSuggestion[]; modelId: string | null; modelName: string | null; projectId: string | null; printerId: string | null };
+export type UpdateInfo = {
+  version: string;
+  canSelfUpdate: boolean;
+  auto: boolean;
+  lastCheck: string | null;
+  available: { version: string; notes: string; publishedAt: string } | null;
+  status: 'idle' | 'available' | 'downloading' | 'ready' | 'waiting' | 'installing' | 'failed';
+  error: string | null;
+  busy: string | null;
+  lastResult: { ok: boolean; version: string; at: string } | null;
+};
+export type ShareLink = { id: string; printerId: string; printerName: string; createdAt: string; expiresAt: string; url: string | null };
+export type ShareInfo = { base: string | null; links: ShareLink[] };
 export type QueueItem = {
   id: string;
   sliceId: string;
@@ -253,6 +268,15 @@ export type BridgeExtras = {
   slicePreview: (id: string) => Promise<SlicePreview>;
   printSlice: (id: string, opts?: { printerId?: string; useAms?: boolean }) => Promise<SliceJob>;
   sliceFilament: (id: string, printerId: string) => Promise<FilamentCheck>;
+  fixes: (q: { alertId?: string; modelId?: string; problem?: string; printerId?: string }) => Promise<FixInfo>;
+  applyFixes: (b: { modelId: string; problem: string; fixIds: string[]; printerId?: string | null }) => Promise<{ model: Model; job: SliceJob | null; locked: string | null; applied: string[] }>;
+  update: () => Promise<UpdateInfo>;
+  updateCheck: () => Promise<UpdateInfo>;
+  updateInstall: () => Promise<UpdateInfo>;
+  updateAuto: (auto: boolean) => Promise<UpdateInfo>;
+  shares: () => Promise<ShareInfo>;
+  shareCreate: (printerId: string, hours: number) => Promise<ShareInfo & { link: ShareLink }>;
+  shareRevoke: (id: string) => Promise<ShareInfo>;
   queue: () => Promise<{ items: QueueItem[] }>;
   queueAdd: (sliceId: string, printerId: string) => Promise<{ items: QueueItem[] }>;
   queueRemove: (id: string) => Promise<{ items: QueueItem[] }>;
@@ -492,6 +516,15 @@ export function client(conn: Connection): Client {
     slice: (id) => call<SliceJob>(`/api/slices/${id}`),
     slicePreview: (id) => call<SlicePreview>(`/api/slices/${id}/preview`, undefined, 60_000),
     printSlice: (id, opts = {}) => call<SliceJob>(`/api/slices/${id}/print`, json('POST', opts)),
+    fixes: (q) => call(`/api/fixes?${new URLSearchParams(Object.entries(q).filter(([, v]) => v) as [string, string][]).toString()}`),
+    applyFixes: (b) => call(`/api/fixes/apply`, json('POST', b)),
+    update: () => call(`/api/update`),
+    updateCheck: () => call(`/api/update/check`, json('POST', {}), 30_000),
+    updateInstall: () => call(`/api/update/install`, json('POST', {}), 120_000),
+    updateAuto: (auto) => call(`/api/update`, json('PATCH', { auto })),
+    shares: () => call(`/api/share`),
+    shareCreate: (printerId, hours) => call(`/api/share`, json('POST', { printerId, hours })),
+    shareRevoke: (id) => call(`/api/share/${id}`, { method: 'DELETE' }),
     queue: () => call(`/api/queue`),
     queueAdd: (sliceId, printerId) => call(`/api/queue`, json('POST', { sliceId, printerId })),
     queueRemove: (id) => call(`/api/queue/${id}`, { method: 'DELETE' }),

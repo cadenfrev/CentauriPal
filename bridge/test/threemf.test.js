@@ -95,3 +95,19 @@ test('Filament check: spool, AMS slots, and unknown', async () => {
   assert.match(r.message, /slot 2/);
   assert.equal(checkFilament({ job: multi, printer: bambu, trays: [{ slot: 0, grams: 800 }, { slot: 1, grams: null }] }).status, 'unknown');
 });
+
+test('Fix suggestions build on current settings and merge', async () => {
+  const { suggestFixes, problemFromAlert, mergePatches } = await import('../src/fixes.js');
+  const f = suggestFixes('adhesion', { material: 'PLA', advanced: { textured_plate_temp: 60 } }, { initial_layer_speed: '50' });
+  const bed = f.find((x) => x.id === 'bedhot');
+  assert.equal(bed.patch.advanced.textured_plate_temp, 65);
+  assert.equal(f.find((x) => x.id === 'slowfirst').patch.advanced.initial_layer_speed, 35);
+  assert.equal(f.find((x) => x.id === 'clean').patch, null);
+  const merged = mergePatches([f[0], bed, ...suggestFixes('spaghetti', { supports: 'none' }, {}).filter((x) => x.id === 'supports')]);
+  assert.equal(merged.supports, 'bed');
+  assert.equal(merged.advanced.brim_type, 'outer_only');
+  assert.equal(merged.advanced.textured_plate_temp, 65);
+  assert.equal(problemFromAlert({ kind: 'failure' }), 'spaghetti');
+  assert.equal(problemFromAlert({ kind: 'error', message: 'Unable to feed filament into the extruder' }), 'jam');
+  assert.equal(suggestFixes('warping', { material: 'ABS' }, {}).find((x) => x.id === 'fan').patch.advanced.fan_max_speed, 30);
+});

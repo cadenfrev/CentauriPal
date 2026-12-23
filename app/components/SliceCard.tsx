@@ -241,6 +241,9 @@ export function SliceCard({ modelId, color, beforeSlice, onTouching }: Props) {
                   <Text style={{ color: t.text, fontSize: 13, flex: 1, lineHeight: 18 }}>{job.print.error}</Text>
                 </View>
               ) : null}
+              {job.print?.state === 'started' ? (
+                <Pill title="Print didn't come out right? Fix it" icon="layers" kind="soft" onPress={() => router.push({ pathname: '/fix', params: { modelId, printerId: job.print!.printerId } })} />
+              ) : null}
             </View>
           ) : null}
 

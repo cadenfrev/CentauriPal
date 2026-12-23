@@ -17,6 +17,9 @@ import { fetchPreview } from './links.js';
 import { FilamentStore } from './filament.js';
 import { checkFilament } from './filamentCheck.js';
 import { PrintQueue } from './queue.js';
+import { ShareLinks, publicStatus } from './share.js';
+import { Updater, busyReason } from './updater.js';
+import { PROBLEMS, suggestFixes, problemFromAlert, mergePatches } from './fixes.js';
 import { orcaHome, Slicer, thinPreview } from './slicer.js';
 import { ADVANCED } from './advanced.js';
 import { Watcher } from './watch.js';
@@ -37,6 +40,12 @@ const registry = new PrinterRegistry({ dataDir: config.dataDir, log });
 const store = new ProjectStore(config.dataDir);
 const filament = new FilamentStore(config.dataDir);
 const queue = new PrintQueue(config.dataDir);
+const shares = new ShareLinks(config.dataDir);
+const VERSION = '2.6.0';
+// An installed copy lives in %LOCALAPPDATA%\CentauriAnywhere with its own node.
+const installDir = /[\\/]CentauriAnywhere[\\/]node[\\/]node\.exe$/i.test(process.execPath) ? path.dirname(path.dirname(process.execPath)) : null;
+const updater = new Updater({ dataDir: config.dataDir, version: VERSION, log, installDir, isBusy: () => busyReason({ registry, slicer, queue }) });
+if (!process.env.NO_AUTO_UPDATE) updater.start();
 const slicer = new Slicer({ dataDir: config.dataDir });
 const license = new License({ dataDir: config.dataDir, store, stlBounds });
 const orcaInstaller = new OrcaInstaller({ home: orcaHome(config.dataDir), log, onDone: () => slicer.refresh() });
@@ -360,6 +369,77 @@ async function handleApi(req, res, url) {
     return send(res, 202, job);
   }
 
+  // Automatic updates for the computer helper.
+  if (a === 'update') {
+    if (!b && m === 'GET') return send(res, 200, updater.info());
+    if (b === 'check' && m === 'POST') return send(res, 200, await updater.check());
+    if (b === 'install' && m === 'POST') return send(res, 202, await updater.install({ manual: true }));
+    if (!b && m === 'PATCH') { const body = await readJson(req); return send(res, 200, updater.setAuto(body.auto)); }
+  }
+
+  // Shareable live links (view-only). The app builds the full address
+  // from the bridge's public (Funnel) address.
+  if (a === 'share') {
+    const view = async () => {
+      const ts = await tailscaleState(config.port).catch(() => ({}));
+      const base = ts.url ? String(ts.url).replace(/\/+$/, '') : null;
+      return { base, links: shares.active().map((l) => ({ ...l, url: base ? `${base}/s/${l.token}` : null, printerName: registry.get(l.printerId)?.name || 'Printer' })) };
+    };
+    if (!b && m === 'GET') return send(res, 200, await view());
+    if (!b && m === 'POST') {
+      const body = await readJson(req);
+      const printer = registry.get(String(body.printerId || ''));
+      if (!printer) return send(res, 400, { error: 'Pick a printer' });
+      const link = shares.create(printer.id, body.hours);
+      const v = await view();
+      return send(res, 201, { ...v, link: v.links.find((l) => l.id === link.id) });
+    }
+    if (b === 'all' && m === 'DELETE') { shares.revokeAll(url.searchParams.get('printerId') || null); return send(res, 200, await view()); }
+    if (b && m === 'DELETE') { shares.revoke(b); return send(res, 200, await view()); }
+  }
+
+  // Fix it from your phone: suggestions after a failed print.
+  if (a === 'fixes') {
+    const ctx = (q) => {
+      let modelId = q.modelId || null, printerId = q.printerId || null, problem = q.problem || null;
+      if (q.alertId) {
+        const e = watcher.events.find((x) => x.id === q.alertId);
+        if (!e) throw Object.assign(new Error('That alert was cleared'), { status: 404 });
+        const job = e.sliceId ? slicer.get(e.sliceId) : null;
+        modelId ||= job?.modelId || null;
+        printerId ||= e.printerId || job?.printerId || null;
+        problem ||= problemFromAlert(e);
+      }
+      const found = modelId ? store.findModel(modelId) : null;
+      if (!printerId && modelId) printerId = slicer.list({ modelId })[0]?.printerId || null;
+      const printer = registry.get(printerId) || registry.first();
+      if (problem && !PROBLEMS.some((p) => p.id === problem)) problem = null;
+      const settings = found?.model.settings || {};
+      const defaults = printer ? slicer.defaults(printer.brand, settings) : {};
+      return { found, printer, problem, suggestions: problem ? suggestFixes(problem, settings, defaults) : [] };
+    };
+    if (!b && m === 'GET') {
+      const q = Object.fromEntries(url.searchParams);
+      const { found, printer, problem, suggestions } = ctx(q);
+      return send(res, 200, { problems: PROBLEMS, problem, suggestions, modelId: found?.model.id || null, modelName: found?.model.name || null, projectId: found?.project.id || null, printerId: printer?.id || null });
+    }
+    if (b === 'apply' && m === 'POST') {
+      const body = await readJson(req);
+      const { found, printer, problem, suggestions } = ctx({ modelId: body.modelId, printerId: body.printerId, problem: body.problem });
+      if (!found) return send(res, 404, { error: 'Pick the model that failed' });
+      const picked = suggestions.filter((f) => (body.fixIds || []).includes(f.id) && f.patch);
+      if (!picked.length) return send(res, 400, { error: 'Pick at least one change' });
+      const model = store.updateModel(found.project.id, found.model.id, { settings: mergePatches(picked) });
+      let job = null, locked = null;
+      if (body.slice !== false && printer) {
+        const allowed = license.canSlice(found.model.id);
+        if (!allowed.ok) locked = allowed.reason;
+        else job = slicer.start({ stlPath: store.modelPath(found.model.id), paintPath: store.paintPath(found.model.id), model, projectId: found.project.id, printer });
+      }
+      return send(res, 200, { model, job, locked, applied: picked.map((f) => f.title) });
+    }
+  }
+
   // Print queue. A job starts only with plateClear: true, which the app
   // sends after asking "Is the plate clear?".
   if (a === 'queue') {
@@ -473,6 +553,11 @@ async function printSlice(job, { printerId, useAms } = {}) {
   return job;
 }
 
+function sharePage(link) {
+  const tpl = fs.readFileSync(path.join(publicDir, 'share.html'), 'utf8');
+  return tpl.replace('__SHARE__', JSON.stringify(link ? { on: true } : { on: false }));
+}
+
 async function setupInfo() {
   const { code, expiresAt } = pairing.current();
   const ts = await tailscaleState(config.port).catch(() => ({ installed: false }));
@@ -491,7 +576,7 @@ async function setupInfo() {
     printers: registry.list.map((p) => ({ name: p.name, brand: p.brand, connected: !!registry.driver(p.id)?.connected })),
     slicer: slicer.available().ok,
     slicerInstall: { ...orcaInstaller.state, supported: orcaInstaller.supported() },
-    version: '2.5.0',
+    version: VERSION,
   };
 }
 
@@ -658,7 +743,7 @@ const server = http.createServer(async (req, res) => {
 
   try {
     if (url.pathname === '/api/health') {
-      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: '2.5.0', multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
+      return send(res, 200, { ok: true, app: 'centauri-anywhere-bridge', version: VERSION, multiPrinter: true, printers: registry.list.length, printerConnected: registry.list.some((p) => registry.driver(p.id)?.connected) });
     }
 
     // Pair a phone with the 6-digit code from the setup page.
@@ -696,6 +781,26 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/vendor/three/')) {
       const f = safeJoin(threeDir, url.pathname.slice('/vendor/three/'.length));
       return f ? serveFile(res, f, 'public, max-age=604800') : send(res, 404, 'not found');
+    }
+
+    // A shared live link: view-only, no access token needed or given out.
+    if (url.pathname.startsWith('/s/')) {
+      const [, , token, what] = url.pathname.split('/');
+      const link = shares.find(token);
+      const printer = link && registry.get(link.printerId);
+      if (!link || !printer) return send(res, 410, what ? { error: 'This link was turned off or has run out.' } : sharePage(null), what ? {} : { 'Content-Type': 'text/html; charset=utf-8' });
+      if (!what) return send(res, 200, sharePage(link), { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex', 'Referrer-Policy': 'no-referrer' });
+      if (what === 'status') return send(res, 200, { ...publicStatus(printer, registry.status(printer.id)), expiresAt: link.expiresAt }, { 'Cache-Control': 'no-store' });
+      if (what === 'frame') {
+        // At most one camera grab a second per link, however many watch.
+        const cached = shares.lastFrame.get(link.token);
+        if (cached && Date.now() - cached.at < 1000) return send(res, 200, cached.jpg, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+        const jpg = await registry.driver(printer.id)?.camera.snapshot().catch(() => null);
+        if (!jpg) return send(res, 503, { error: 'Camera not available' });
+        shares.lastFrame.set(link.token, { at: Date.now(), jpg });
+        return send(res, 200, jpg, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-store' });
+      }
+      return send(res, 404, { error: 'not found' });
     }
 
     if (url.pathname.startsWith('/api/')) {

@@ -6,6 +6,7 @@ import { HistoryRow } from '@/components/HistoryRow';
 import { FadeIn, HoldButton, Pill, PillTabs, PressScale, Skeleton, Toggle } from '@/components/motion';
 import { dash as styles, HeroCard, HeroSkeleton, Tile } from '@/components/dashboard';
 import { QueueNext } from '@/components/QueueNext';
+import { ShareLive } from '@/components/ShareLive';
 import { Card, Empty, Icon, ScreenHeader } from '@/components/ui';
 import { WebFrame } from '@/components/WebFrame';
 import { useTheme } from '@/constants/Colors';
@@ -217,6 +218,7 @@ export default function PrinterScreen() {
           </Text>
         ) : null}
       </Card>
+      {conn.kind === 'bridge' && id && info ? <ShareLive printerId={String(id)} printerName={info.name} /> : null}
     </ScrollView>
   );
 }

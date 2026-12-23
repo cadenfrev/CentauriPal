@@ -130,6 +130,35 @@ export const MACHINES = {
   },
 };
 
+// Bambu Lab models Spoolink can slice for, by the name OrcaSlicer uses.
+// (Newer models such as the H2D, H2S or P2S aren't in the bundled
+// OrcaSlicer yet; their pre-sliced 3MF files print fine.)
+export const BAMBU_SLICE_MODELS = { A1: 'A1', 'A1 mini': 'A1 mini', P1P: 'P1P', P1S: 'P1S', X1: 'X1', X1C: 'X1 Carbon', 'X1 Carbon': 'X1 Carbon', X1E: 'X1E' };
+const BAMBU_FILAMENTS = {
+  PLA: ['Bambu PLA Basic', 'Generic PLA'], 'PLA+': ['Bambu PLA Basic', 'Generic PLA'], PETG: ['Bambu PETG Basic', 'Generic PETG'],
+  ABS: ['Bambu ABS', 'Generic ABS'], ASA: ['Bambu ASA', 'Generic ASA'], TPU: ['Generic TPU for AMS', 'Generic TPU'],
+  PA: ['Generic PA'], 'PA-CF': ['Generic PA-CF', 'Generic PA'], PC: ['Bambu PC', 'Generic PC'],
+};
+
+// The machine, process and filament choices for one printer model.
+function machineFor(brand, model, byName) {
+  const base = MACHINES[brand];
+  if (brand !== 'bambu') return base;
+  const key = BAMBU_SLICE_MODELS[String(model || 'A1').replace(/^Bambu\s*Lab\s*/i, '').trim()] ;
+  if (!key) throw Object.assign(new Error(`Spoolink can't slice for the Bambu Lab ${model} yet. Slice it in Bambu Studio and upload the 3MF, and Spoolink will print it.`), { status: 400 });
+  const machine = `Bambu Lab ${key} 0.4 nozzle`;
+  if (!byName.has(machine)) throw Object.assign(new Error(`This OrcaSlicer has no profile for the ${machine}`), { status: 400 });
+  const fits = (p) => p.instantiation !== 'false' && Array.isArray(p.compatible_printers) && p.compatible_printers.includes(machine);
+  const filament = {};
+  for (const [mat, prefixes] of Object.entries(BAMBU_FILAMENTS)) {
+    for (const pre of prefixes) {
+      const hit = [...byName.values()].find((p) => p.type === 'filament' && p.name.startsWith(`${pre} @`) && !/nozzle/.test(p.name) && fits(p));
+      if (hit) { filament[mat] = hit.name; break; }
+    }
+  }
+  return { ...base, machine, filament, processFor: fits };
+}
+
 function pickFilament(m, byName, material) {
   const key = String(material || 'PLA').trim().toUpperCase();
   const tries = [m.filament[key], m.filament[key.split(/[\s-]/)[0]], m.filament.PLA];
@@ -139,9 +168,9 @@ function pickFilament(m, byName, material) {
 
 function pickProcess(m, byName, layerHeight) {
   const list = [...byName.values()].filter(
-    (p) => p.type === 'process' && p.instantiation !== 'false' && p.name.endsWith(m.processSuffix) &&
+    (p) => p.type === 'process' && p.instantiation !== 'false' && (m.processFor ? m.processFor(p) : p.name.endsWith(m.processSuffix) &&
       // "@BBL A1" also matches the 0.2/0.6 nozzle ones only by suffix, so require exact suffix
-      p.name.slice(p.name.lastIndexOf('@')) === m.processSuffix,
+      p.name.slice(p.name.lastIndexOf('@')) === m.processSuffix),
   );
   let best = null;
   for (const p of list) {
@@ -156,9 +185,9 @@ function pickProcess(m, byName, layerHeight) {
 
 // Build the three flat profile files for a slice.
 export function buildProfiles(profilesDir, brand, settings, opts = {}) {
-  const m = MACHINES[brand];
-  if (!m) throw new Error(`Slicing isn't set up for ${brand} printers yet`);
-  const byName = indexVendor(profilesDir, m.vendor);
+  if (!MACHINES[brand]) throw new Error(`Slicing isn't set up for ${brand} printers yet`);
+  const byName = indexVendor(profilesDir, MACHINES[brand].vendor);
+  const m = machineFor(brand, opts.model, byName);
   const machine = flatten(byName, m.machine);
   const processName = pickProcess(m, byName, settings.layerHeight);
   const proc = flatten(byName, processName);
@@ -338,9 +367,9 @@ export class Slicer {
   }
 
   // This printer's own values for the extra settings, for the app to show.
-  defaults(brand, settings) {
+  defaults(brand, settings, model = null) {
     if (!this.orca) return {};
-    return advancedDefaults(buildProfiles(this.orca.profiles, brand, settings));
+    return advancedDefaults(buildProfiles(this.orca.profiles, brand, settings, { model }));
   }
 
   // Looks again, e.g. after OrcaSlicer was installed while the bridge ran.
@@ -385,6 +414,7 @@ export class Slicer {
       id: crypto.randomBytes(6).toString('hex'),
       projectId, modelId: model.id, modelName: model.name,
       printerId: printer.id, printerName: printer.name, brand,
+      printerModel: printer.model || null,
       settings: { ...s },
       output: MACHINES[brand].output,
       fileName: `${safeName(model.name)}_${String(s.layerHeight).replace('.', '')}mm_${s.material.replace(/\W/g, '')}.gcode`,
@@ -406,7 +436,7 @@ export class Slicer {
       try { if (paintPath && fs.existsSync(paintPath)) paint = new Uint8Array(fs.readFileSync(paintPath)); } catch { /* none */ }
       if (paint && !paint.some((v) => v)) paint = null;
       job.painted = !!paint;
-      const prof = buildProfiles(this.orca.profiles, job.brand, job.settings, { paintedEnforcers: !!paint && paint.includes(1) });
+      const prof = buildProfiles(this.orca.profiles, job.brand, job.settings, { paintedEnforcers: !!paint && paint.includes(1), model: job.printerModel });
       job.profiles = prof.names;
       const files = {};
       for (const k of ['machine', 'process', 'filament']) {

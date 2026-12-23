@@ -11,7 +11,7 @@ import { confirm, notify } from '@/lib/confirm';
 import { usePrinters } from '@/lib/printers';
 import { useSettings } from '@/lib/settings';
 
-const BAMBU_MODELS = ['A1', 'A1 mini', 'P1S', 'P1P'];
+const BAMBU_MODELS = ['A1', 'A1 mini', 'P1S', 'P1P', 'X1C', 'X1E', 'X1', 'H2D', 'H2S', 'P2S'];
 const IP = /^\d{1,3}(\.\d{1,3}){3}$/;
 
 // Add a printer, or edit one when opened with ?id=.

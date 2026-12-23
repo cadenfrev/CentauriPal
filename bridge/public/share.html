@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Live print · Spoolink</title>
+<link rel="icon" href="/brand/icon-192.png">
+<style>
+  :root { --bg: #0b1214; --card: #121c1f; --fg: #e8f1f0; --muted: #8fa3a1; --tint: #2dd4bf; --track: rgba(255,255,255,.08); }
+  @media (prefers-color-scheme: light) { :root { --bg: #f3f7f6; --card: #fff; --fg: #10201e; --muted: #5b6e6b; --tint: #0d9488; --track: rgba(0,0,0,.07); } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 15px -apple-system, system-ui, sans-serif; padding: max(16px, env(safe-area-inset-top)) 16px max(24px, env(safe-area-inset-bottom)); }
+  main { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: center; justify-content: space-between; }
+  header img { height: 26px; }
+  .live { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .live i { width: 8px; height: 8px; border-radius: 4px; background: #ef4444; animation: pulse 1.6s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  .cam { position: relative; border-radius: 20px; overflow: hidden; background: #000; aspect-ratio: 16 / 9; }
+  .cam img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .cam span { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #9aa; font-size: 14px; }
+  .card { background: var(--card); border-radius: 20px; padding: 18px; display: flex; flex-direction: column; gap: 10px; }
+  h1 { margin: 0; font-size: 22px; letter-spacing: -.4px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .bar { height: 10px; border-radius: 5px; background: var(--track); overflow: hidden; }
+  .bar div { height: 100%; background: var(--tint); border-radius: 5px; width: 0; transition: width .6s; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .stats small { display: block; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .05em; }
+  .stats b { font-size: 18px; font-variant-numeric: tabular-nums; }
+  footer { text-align: center; color: var(--muted); font-size: 12px; line-height: 1.5; }
+  footer a { color: var(--tint); text-decoration: none; font-weight: 600; }
+  .off { text-align: center; padding: 60px 16px; }
+</style>
+</head>
+<body>
+<main id="app">
+  <header>
+    <picture><source srcset="/brand/wordmark-dark.svg" media="(prefers-color-scheme: dark)"><img src="/brand/wordmark-light.svg" alt="Spoolink"></picture>
+    <span class="live"><i></i>Live</span>
+  </header>
+  <div class="cam"><img id="cam" alt="Live camera"><span id="camMsg">Connecting to the camera…</span></div>
+  <section class="card">
+    <h1 id="title">Loading…</h1>
+    <div class="muted" id="sub"></div>
+    <div class="bar"><div id="bar"></div></div>
+    <div class="stats">
+      <div><small>Progress</small><b id="pct">–</b></div>
+      <div><small>Layer</small><b id="layer">–</b></div>
+      <div><small>Time left</small><b id="left">–</b></div>
+    </div>
+  </section>
+  <footer>View only. This link turns off <span id="exp">on its own</span>.<br>Shared with <a href="https://github.com/cadenfrev/CentauriPal" rel="noopener">Spoolink</a>, the printer app.</footer>
+</main>
+<script>
+  const SHARE = __SHARE__;
+  const base = location.pathname.replace(/\/+$/, '');
+  const $ = (id) => document.getElementById(id);
+  function off() {
+    document.getElementById('app').innerHTML = '<div class="card off"><h1>This live link is off</h1><div class="muted">It was turned off or has run out. Ask for a new one.</div></div>';
+  }
+  if (!SHARE.on) off();
+  const dur = (s) => { if (s == null) return '–'; const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}h ${m}m` : `${m}m`; };
+  let stopped = false;
+  async function status() {
+    if (stopped) return;
+    try {
+      const r = await fetch(`${base}/status`, { cache: 'no-store' });
+      if (r.status === 410) { stopped = true; return off(); }
+      const s = await r.json();
+      $('title').textContent = s.file || s.printer;
+      $('sub').textContent = `${s.printer} · ${s.stateLabel || s.state}${s.nozzle != null ? ` · nozzle ${Math.round(s.nozzle)}°C` : ''}${s.bed != null ? ` · bed ${Math.round(s.bed)}°C` : ''}`;
+      const p = s.progress;
+      $('bar').style.width = `${p ?? 0}%`;
+      $('pct').textContent = p != null ? `${Math.round(p)}%` : '–';
+      $('layer').textContent = s.layer != null ? `${s.layer}${s.totalLayers ? `/${s.totalLayers}` : ''}` : '–';
+      $('left').textContent = dur(s.remainingSec);
+      if (s.expiresAt) $('exp').textContent = `at ${new Date(s.expiresAt).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+    } catch { /* try again */ }
+    setTimeout(status, 4000);
+  }
+  async function frame() {
+    if (stopped) return;
+    try {
+      const r = await fetch(`${base}/frame?t=${Date.now()}`, { cache: 'no-store' });
+      if (r.status === 410) { stopped = true; return off(); }
+      if (r.ok) {
+        const url = URL.createObjectURL(await r.blob());
+        const img = $('cam');
+        const old = img.src;
+        img.onload = () => { if (old) URL.revokeObjectURL(old); $('camMsg').style.display = 'none'; };
+        img.src = url;
+      } else $('camMsg').textContent = 'The camera is not available right now.';
+    } catch { /* try again */ }
+    setTimeout(frame, document.hidden ? 5000 : 1200);
+  }
+  if (SHARE.on) { status(); frame(); }
+</script>
+</body>
+</html>

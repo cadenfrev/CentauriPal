@@ -8,6 +8,8 @@ import { MoveCard } from '@/components/MoveCard';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { Body, Button, Card, Field, Icon, Label, ScreenHeader } from '@/components/ui';
 import { useTheme } from '@/constants/Colors';
+import { UpdatesCard } from '@/components/UpdatesCard';
+import { SoundSetting } from '@/components/SoundSetting';
 import { BRAND_LABEL, client, normalizeUrl } from '@/lib/api';
 import { UpdateComputer } from '@/components/UpdateComputer';
 import { confirm } from '@/lib/confirm';
@@ -167,6 +169,10 @@ export default function SettingsScreen() {
             ) : null}
           </Card>
         ) : null}
+
+        <UpdatesCard />
+
+        <SoundSetting />
 
         {settings.mode === 'bridge' ? (
           <PressScale onPress={() => router.push('/queue')}>

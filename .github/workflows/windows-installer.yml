@@ -35,6 +35,13 @@ jobs:
           VERSION=$(node -p "require('./bridge/package.json').version")
           echo "VERSION=${VERSION}" >> "$GITHUB_ENV"
 
+      # Signs latest.json so installed copies can update themselves safely.
+      - name: Sign the update
+        env:
+          SPOOLINK_UPDATE_KEY: ${{ secrets.SPOOLINK_UPDATE_KEY }}
+          UPDATE_NOTES: ${{ github.event.head_commit.message }}
+        run: node bridge/windows/installer/sign-update.mjs "$PWD/dist" "$VERSION"
+
       - uses: actions/upload-artifact@v4
         with:
           name: spoolink-windows
@@ -47,10 +54,12 @@ jobs:
         run: |
           TAG="windows-${VERSION}"
           EXE="dist/Spoolink-Setup-${VERSION}.exe"
+          FILES="$EXE"
+          if [ -f dist/latest.json.sig ]; then FILES="$EXE dist/latest.json dist/latest.json.sig"; fi
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" "$EXE" --clobber
+            gh release upload "$TAG" $FILES --clobber
           else
-            gh release create "$TAG" "$EXE" \
+            gh release create "$TAG" $FILES \
               --title "Spoolink for Windows ${VERSION}" \
               --latest=false \
               --notes "The Spoolink helper for your Windows computer.

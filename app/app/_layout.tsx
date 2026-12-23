@@ -96,6 +96,7 @@ function RootLayoutNav({ fontsLoaded }: { fontsLoaded: boolean }) {
         <Stack.Screen name="alerts" options={{ title: 'Alerts' }} />
         <Stack.Screen name="pro" options={{ title: 'Spoolink Pro' }} />
         <Stack.Screen name="queue" options={{ title: 'Print queue' }} />
+        <Stack.Screen name="fix" options={{ title: 'Fix the print' }} />
         <Stack.Screen name="alert/[id]" options={{ title: 'Alert' }} />
         <Stack.Screen name="watch/[id]" options={{ title: 'Print watch' }} />
         <Stack.Screen name="spool/[id]" options={{ title: 'Spool' }} />
