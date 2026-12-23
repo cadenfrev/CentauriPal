@@ -18,10 +18,10 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 
 export const REPO = 'cadenfrev/CentauriPal';
-export const BUILDER = {
+export const BUILDER = Object.freeze({
   issuer: 'https://token.actions.githubusercontent.com',
   identity: `https://github.com/${REPO}/.github/workflows/windows-installer.yml@refs/heads/main`,
-};
+});
 
 const CHECK_EVERY = 6 * 3600e3;
 const TRY_INSTALL_EVERY = 10 * 60e3;
@@ -38,18 +38,35 @@ export function newer(a, b) {
 // and its statement names this exact file. Throws if anything is off.
 export async function verifyAttestation(bundle, sha256hex, { cachePath, sigstoreVerify } = {}) {
   const verify = sigstoreVerify || (await import('sigstore')).verify;
-  await verify(bundle, {
-    certificateIssuer: BUILDER.issuer,
-    certificateIdentityURI: BUILDER.identity,
-    tufCachePath: cachePath,
-    timeout: 20000,
-  });
+  const policy = { certificateIssuer: BUILDER.issuer, certificateIdentityURI: BUILDER.identity, tufCachePath: cachePath, timeout: 20000 };
+  try {
+    await verify(bundle, policy);
+  } catch (e) {
+    // Sigstore's trust root couldn't be refreshed (offline, or a network that
+    // blocks it): check against the copy built into the library instead.
+    if (!/TUF/i.test(`${e.name} ${e.code} ${e.message}`) || sigstoreVerify) throw e;
+    await verifyWithBuiltInRoot(bundle);
+  }
   const env = bundle?.dsseEnvelope;
   if (!env?.payload) throw new Error('The attestation has no statement');
   const statement = JSON.parse(Buffer.from(env.payload, 'base64').toString('utf8'));
   if (!/^https:\/\/slsa\.dev\/provenance\//.test(statement.predicateType || '')) throw new Error('The attestation is not a build provenance');
   if (!(statement.subject || []).some((x) => x?.digest?.sha256 === sha256hex)) throw new Error('The attestation is for a different file');
   return statement;
+}
+
+// The same check against the Sigstore trust root that ships inside the
+// library, for when the live one can't be fetched.
+export async function verifyWithBuiltInRoot(bundle) {
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const seeds = JSON.parse(fs.readFileSync(path.join(path.dirname(require.resolve('@sigstore/tuf')), '..', 'seeds.json'), 'utf8'));
+  const root = JSON.parse(Buffer.from(seeds['https://tuf-repo-cdn.sigstore.dev'].targets['trusted_root.json'], 'base64').toString('utf8'));
+  const { TrustedRoot } = require('@sigstore/protobuf-specs');
+  const { toTrustMaterial, Verifier, toSignedEntity } = require('@sigstore/verify');
+  const { bundleFromJSON } = require('@sigstore/bundle');
+  const verifier = new Verifier(toTrustMaterial(TrustedRoot.fromJSON(root)));
+  verifier.verify(toSignedEntity(bundleFromJSON(bundle)), { subjectAlternativeName: BUILDER.identity, extensions: { issuer: BUILDER.issuer } });
 }
 
 export class Updater {
